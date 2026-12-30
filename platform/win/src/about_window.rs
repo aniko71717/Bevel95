@@ -10,7 +10,7 @@ use bevel_core::seven::framed::SevenFramed;
 use crate::bar::with_app;
 use crate::kit::{self, Hosted};
 use crate::log::log;
-use crate::util::take_focus;
+use crate::util::come_forward;
 
 /// (Under the 7 style in Windows 7's frame and dialog look: `kit::seven_glass`.)
 pub struct AboutHost {
@@ -63,7 +63,7 @@ pub fn open_page(part: Part) {
 /// Opens the window (if it is open already, it comes forward).
 pub fn open() {
     if let Some(hwnd) = kit::hwnd::<AboutHost>() {
-        take_focus(hwnd);
+        come_forward(hwnd);
         return;
     }
     let Some((era, m)) = with_app(|app| (app.era, app.monitor)) else {

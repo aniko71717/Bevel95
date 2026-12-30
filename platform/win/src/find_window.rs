@@ -30,7 +30,7 @@ use crate::frame_glass::{GLASS_PACE, GLASS_TIMER, Slot};
 use crate::kit::{self, Hosted};
 use crate::log::{data_dir, log};
 use bevel_winkit::state_file;
-use crate::util::take_focus;
+use crate::util::come_forward;
 use crate::{start_menu, window_list};
 
 /// Posted to the bar when a reading of the programs (on its own thread) is done.
@@ -318,7 +318,7 @@ pub fn open() {
     bevel_core::quick::set_xp_own_folders(start_menu::xp_own_folders());
     bevel_core::quick::set_seven_own_folders(start_menu::seven_own_folders());
     if let Some(hwnd) = kit::hwnd::<FindHost>() {
-        take_focus(hwnd);
+        come_forward(hwnd);
         return;
     }
     let Some(era) = with_app(|app| app.era) else {

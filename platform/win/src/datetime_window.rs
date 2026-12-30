@@ -13,7 +13,7 @@ use bevel_core::timezone;
 use crate::bar::{self, with_app};
 use crate::kit::{self, Hosted};
 use crate::log::log;
-use crate::util::take_focus;
+use crate::util::come_forward;
 use crate::window_list::launch;
 use crate::zones;
 
@@ -73,7 +73,7 @@ pub fn open() {
 
 fn open_classic() {
     if let Some(hwnd) = kit::hwnd::<DateTimeHost>() {
-        take_focus(hwnd);
+        come_forward(hwnd);
         return;
     }
     let Some((era, offset, zone, dst)) = with_app(|app| (app.era, app.clock_offset, app.clock_zone, app.clock_dst))

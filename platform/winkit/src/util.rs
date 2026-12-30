@@ -26,6 +26,71 @@ pub fn take_focus(hwnd: HWND) {
     }
 }
 
+/// One of this thread's windows that is open already, opened again: it is really there afterwards
+/// (GitHub issue 120: `take_focus` alone activated a window whose screen was gone, or one waiting
+/// under a dialog of its own). Restored if minimized, shown if hidden, moved onto a screen if its
+/// title bar is on none, and in front with the keyboard, or the dialog it waits for is.
+pub fn come_forward(hwnd: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetLastActivePopup, IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOWNA, ShowWindow};
+    // SAFETY: plain calls on our own window.
+    let popup = unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        if IsWindowVisible(hwnd) == 0 {
+            log("a window opened again was hidden: shown");
+            ShowWindow(hwnd, SW_SHOWNA);
+        }
+        GetLastActivePopup(hwnd)
+    };
+    onto_a_screen(hwnd);
+    // SAFETY: a query about any handle.
+    if !popup.is_null() && popup != hwnd && unsafe { IsWindowVisible(popup) } != 0 {
+        onto_a_screen(popup);
+        take_focus(popup);
+    } else {
+        take_focus(hwnd);
+    }
+}
+
+/// Moves `hwnd` onto the nearest screen when its title bar cannot be reached where it is
+/// (`bevel_core::started_again::back_on_screen`).
+fn onto_a_screen(hwnd: HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
+    let mut r = RECT::default();
+    // SAFETY: a sized out-value; our own window.
+    if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
+        return;
+    }
+    let at = bevel_core::fb::Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top);
+    if let Some((x, y)) = bevel_core::started_again::back_on_screen(at, &work_areas()) {
+        log("a window opened again was on no screen: moved onto the nearest one");
+        // SAFETY: as above; only its place changes.
+        unsafe { SetWindowPos(hwnd, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    }
+}
+
+/// The work area of every screen.
+fn work_areas() -> Vec<bevel_core::fb::Rect> {
+    use windows_sys::Win32::Foundation::LPARAM;
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HMONITOR, MONITORINFO};
+    unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> windows_sys::core::BOOL {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        // SAFETY: `out` is the vector below, alive for the whole enumeration; a sized structure.
+        unsafe {
+            if GetMonitorInfoW(monitor, &mut info) != 0 {
+                let r = info.rcWork;
+                (*(out as *mut Vec<bevel_core::fb::Rect>)).push(bevel_core::fb::Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top));
+            }
+        }
+        1
+    }
+    let mut out: Vec<bevel_core::fb::Rect> = Vec::new();
+    // SAFETY: the callback gets a pointer to `out`, which outlives the call.
+    unsafe { EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(each), &mut out as *mut _ as LPARAM) };
+    out
+}
+
 /// How `bring_forward` got a window to the front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Forward {

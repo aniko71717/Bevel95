@@ -107,7 +107,7 @@ pub fn open() {
     let settings = kit::hwnd::<crate::properties_window::SheetHost<true>>().filter(|&hwnd| settings_order(hwnd, false));
     if let Some(window) = kit::hwnd::<MouseHost>() {
         kit::with::<MouseHost, _>(|host| host.settings = settings);
-        crate::util::take_focus(window);
+        crate::util::come_forward(window);
         return;
     }
     let values = mouse_system::read();

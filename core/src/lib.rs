@@ -104,6 +104,7 @@ mod shell_about;
 pub mod solitaire;
 pub mod start;
 pub mod start_item;
+pub mod started_again;
 pub mod status;
 pub mod style_pictures;
 pub mod tasks;

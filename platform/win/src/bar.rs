@@ -368,6 +368,7 @@ fn register_messages() {
         log("test messages: Bevel95.Bar.TestOpen answered (BEVEL95_TEST_OPEN=1)");
     }
     WM_BAR_WELCOME.id();
+    crate::started_again::WM_STARTED_AGAIN.id();
     WM_APPWIZ.id();
     bevel_winkit::on_top::WM_RAISE_LINES.id();
     // Posted by the keyboard hook's thread at Win+E (2026-12-09) and Win+number (2026-12-19):
@@ -959,6 +960,12 @@ impl App {
         self.placed.top
     }
 
+    /// Whether Bevel95's bar shows (not Windows' taskbar), and how long this bar has run
+    /// (`started_again`).
+    pub fn shows_and_age(&self) -> (bool, Duration) {
+        (self.ours, self.epoch.elapsed())
+    }
+
     /// The Start button, in screen pixels.
     pub fn start_button_on_screen(&self) -> Option<Rect> {
         let b = self.layout.as_ref()?.start;
@@ -1216,13 +1223,16 @@ pub fn run() -> u32 {
             PLACE.store(mutex, Ordering::SeqCst);
             steps.ok("place");
         }
-        Err(None) => {
-            log(place_refused(None));
-            return 0;
-        }
-        Err(Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED)) => {
-            log(place_refused(Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED)));
-            return 0;
+        // Another bar runs: it answers this start, or the person is told (GitHub issue 120).
+        Err(refused @ (None | Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED))) => {
+            log(place_refused(refused));
+            match crate::started_again::meet(refused, || take_place_or_error(PLACE_NAME).ok()) {
+                Some(mutex) => {
+                    PLACE.store(mutex, Ordering::SeqCst);
+                    steps.ok("place");
+                }
+                None => return 0,
+            }
         }
         Err(Some(error)) => {
             steps.failed("place", error);
@@ -1952,6 +1962,13 @@ fn primary_fallback() -> RECT {
 
 fn same_rect(a: &RECT, b: &RECT) -> bool {
     (a.left, a.top, a.right, a.bottom) == (b.left, b.top, b.right, b.bottom)
+}
+
+/// Bevel95 was started again while Windows' taskbar shows: back to Bevel95's bar, as its
+/// notification icon's click (`started_again`).
+pub fn come_back(bar: HWND) {
+    log("switching back to Bevel95 (it was started again)");
+    show_ours(bar);
 }
 
 /// Shows our bar: hides the Windows taskbar, reserves the screen edge, appears.
@@ -8002,6 +8019,7 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
             crate::welcome_window::open(wparam == 1);
             return 0;
         }
+        m if m == crate::started_again::WM_STARTED_AGAIN.id() => return crate::started_again::asked(bar, wparam),
         m if m == WM_APPWIZ.id() => {
             crate::appwiz_window::message(wparam);
             return 0;
