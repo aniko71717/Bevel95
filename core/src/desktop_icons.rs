@@ -424,6 +424,9 @@ enum Gesture {
     Press { at: (i32, i32), hit: usize, select_on_release: bool },
     /// Icons being dragged: the pointer went from `from` to `to`.
     Drag { from: (i32, i32), to: (i32, i32), items: Vec<usize> },
+    /// Pressed on a blank part of Windows 7's Details row `hit` at `at`: a click as `Press`, but a drag
+    /// draws the selection rectangle over `base`.
+    RowPress { at: (i32, i32), hit: usize, select_on_release: bool, base: Vec<bool> },
     /// The selection rectangle from `from` to `to`; `base` was selected before it (Ctrl).
     Band { from: (i32, i32), to: (i32, i32), base: Vec<bool> },
 }
@@ -560,6 +563,8 @@ pub struct Desktop {
     /// tinted them (half the selection colour).
     pub xp_window: bool,
     pub(crate) seven_window: bool,
+    /// The 7 window shows its Libraries page (`set_seven_libraries`).
+    seven_libraries: bool,
     /// XP's Tiles in groups (My Computer): each group's title's pen row (from the area's top).
     pub(crate) tile_heads: Vec<(i32, tiles::Group)>,
     /// The lines of desktop.txt that belong to the other arrangement (the classic looks' while
@@ -780,6 +785,7 @@ impl Desktop {
             xp: false,
             xp_window: false,
             seven_window: false,
+            seven_libraries: false,
             tile_heads: Vec::new(),
             other_lines: Vec::new(),
         };
@@ -991,10 +997,12 @@ impl Desktop {
             let present: HashSet<&str> = files.iter().map(|f| f.id.as_str()).collect();
             self.moved.retain(|id| present.contains(id.as_str()));
         }
+        let own = self.seven_own(&mut files);
         if !self.keep_order {
             self.sort_files(&mut files, self.arrange);
         }
         self.put_last(&mut files);
+        files.splice(0..0, own);
         let items = self.with_own(files);
         self.replace_items(items);
         // A window's icons stay where they were first put (until Arrange Icons or Auto Arrange).
@@ -1400,6 +1408,17 @@ impl Desktop {
         }
     }
 
+    /// In the 7 window's Desktop folder: the desktop's own icons taken out of `items`, in their
+    /// order: they stand first however the files are sorted, as in Windows 7. Elsewhere none.
+    fn seven_own(&self, items: &mut Vec<Item>) -> Vec<Item> {
+        if !self.seven_window || self.host != Host::Window {
+            return Vec::new();
+        }
+        let (own, files) = std::mem::take(items).into_iter().partition(|i| i.system_kind().is_some());
+        *items = files;
+        own
+    }
+
     /// The owner's items, without the look's own icons.
     pub fn files(&self) -> Vec<Item> {
         self.items.iter().filter(|i| i.system_kind().is_none()).cloned().collect()
@@ -1433,11 +1452,13 @@ impl Desktop {
         self.changed = true;
         // From now on the Internet icon stands in the look's order (brief 125).
         self.newcomer_arranged = [true; NEWCOMERS.len()];
+        let own = self.seven_own(&mut self.items.clone());
         let mut files = self.files();
         if !self.keep_order {
             self.sort_files(&mut files, by);
         }
         self.put_last(&mut files);
+        files.splice(0..0, own);
         let items = self.with_own(files);
         if let Some(places) = self.places.as_mut() {
             places.clear();
@@ -2206,8 +2227,44 @@ impl Desktop {
         self.icon_rect(i).contains(x, y) || self.label_box(font, i, self.cell(i), self.expanded(i)).contains(x, y)
     }
 
+    /// Windows 7's Details (GitHub issue 113; the Reference PC, 2026-12-30): an item is its whole row,
+    /// from the list's edge to the end of the last column, three pixels short of it. A click anywhere
+    /// in it selects, a double-click opens, a selection rectangle that touches it takes it.
+    pub(crate) fn seven_row(&self, i: usize) -> Rect {
+        let c = self.cell(i);
+        Rect::new(c.x + 1, c.y, (self.columns.iter().take(4).sum::<i32>() - 4).max(0), c.h)
+    }
+
+    fn seven_details(&self) -> bool {
+        self.seven_window && self.mode == ViewMode::Details
+    }
+
+    /// Whether a drag begun at (x, y) in Windows 7's row `i` takes the item along: only on its picture
+    /// or on a column's text; one begun on the row's blank parts draws the selection rectangle (the
+    /// Reference PC).
+    fn seven_drags(&self, font: &Font, i: usize, x: i32, y: i32) -> bool {
+        if self.on(font, i, x, y) {
+            return true;
+        }
+        let row = self.seven_row(i);
+        // (the texts as the 7 window lays them: 8 pixels into each column after the name's)
+        let texts = if self.details == Columns::Folder { [0, 3, 2, 1] } else { [0, 1, 2, 3] };
+        let mut left = row.x - 1;
+        self.columns.iter().take(4).enumerate().any(|(k, &w)| {
+            let start = left + 8;
+            left += w;
+            k > 0 && (start..left.min(start + font.measure(&self.cell_text(i, texts[k])))).contains(&x)
+        })
+    }
+
+    /// Whether (x, y) is on item `i`'s name, where a second slow click renames it.
+    pub(crate) fn on_name(&self, font: &Font, i: usize, x: i32, y: i32) -> bool {
+        !self.icon_rect(i).contains(x, y) && (!self.seven_details() || self.on(font, i, x, y))
+    }
+
     /// Whether icon `i`'s picture or label touches `r`.
     fn touches(&self, font: &Font, i: usize, r: Rect) -> bool {
+        if self.seven_details() { return intersects(self.seven_row(i), r); }
         if self.seven_large() { return intersects(Self::large_selection(self.cell(i)), r); }
         if self.seven_window && self.mode == ViewMode::Tiles { return intersects(self.cell(i), r); }
         intersects(self.icon_rect(i), r) || intersects(self.label_box(font, i, self.cell(i), self.expanded(i)), r)
@@ -2232,6 +2289,10 @@ impl Desktop {
         }
         if self.mode == ViewMode::Tiles {
             return self.tile_hit(font, x, y);
+        }
+        if self.seven_details() {
+            let i = usize::try_from((y - self.cell(0).y).div_euclid(ROW_H)).ok().filter(|&i| i < self.items.len())?;
+            return self.seven_row(i).contains(x, y).then_some(i);
         }
         if let Some(found) = self.list_hit(font, x, y) {
             return found;
@@ -2307,6 +2368,19 @@ impl Desktop {
     /// A view with its own hit area (a whole Details row in Windows 7) still
     /// uses the same selection, drag threshold and actual press coordinates.
     pub(crate) fn press_hit(&mut self, font: &Font, (x, y): (i32, i32), button: Button, mods: Mods, hit: Option<usize>) -> Option<usize> {
+        let blank = button == Button::Left && self.seven_details() && hit.is_some_and(|i| !self.seven_drags(font, i, x, y));
+        let before = blank.then(|| self.selected.clone());
+        let hit = self.press_on(font, (x, y), button, mods, hit);
+        // On a blank part of Windows 7's row: the click selects the row; a drag from here is a
+        // selection rectangle, over what was selected before with Ctrl or Shift.
+        if let (Some(before), Some(Gesture::Press { at, hit, select_on_release })) = (before, self.gesture.take_if(|_| blank)) {
+            let base = if mods.ctrl || mods.shift { before } else { vec![false; self.items.len()] };
+            self.gesture = Some(Gesture::RowPress { at, hit, select_on_release, base });
+        }
+        hit
+    }
+
+    fn press_on(&mut self, font: &Font, (x, y): (i32, i32), button: Button, mods: Mods, hit: Option<usize>) -> Option<usize> {
         self.gesture = None;
         self.right_press = false;
         self.ctrl_off = false;
@@ -2382,6 +2456,15 @@ impl Desktop {
                 }
             }
             Some(Gesture::Drag { from, items, .. }) => self.gesture = Some(Gesture::Drag { from, to: (x, y), items }),
+            Some(Gesture::RowPress { at, hit, select_on_release, base }) => {
+                if (x - at.0).abs() > DRAG_START || (y - at.1).abs() > DRAG_START {
+                    self.ctrl_off = false;
+                    self.gesture = Some(Gesture::Band { from: at, to: at, base });
+                    self.drag_to(font, x, y);
+                } else {
+                    self.gesture = Some(Gesture::RowPress { at, hit, select_on_release, base });
+                }
+            }
             Some(Gesture::Band { from, base, .. }) => {
                 let r = band_rect(from, (x, y));
                 self.selected = (0..self.items.len()).map(|i| base.get(i).copied().unwrap_or(false) || self.touches(font, i, r)).collect();
@@ -2397,12 +2480,12 @@ impl Desktop {
     pub fn release(&mut self, font: &Font, x: i32, y: i32) {
         self.drag_to(font, x, y);
         match self.gesture.take() {
-            Some(Gesture::Press { hit, .. }) if std::mem::take(&mut self.ctrl_off) => {
+            Some(Gesture::Press { hit, .. } | Gesture::RowPress { hit, .. }) if std::mem::take(&mut self.ctrl_off) => {
                 if let Some(s) = self.selected.get_mut(hit) {
                     *s = false;
                 }
             }
-            Some(Gesture::Press { hit, select_on_release: true, .. }) => self.select_only(Some(hit)),
+            Some(Gesture::Press { hit, select_on_release: true, .. } | Gesture::RowPress { hit, select_on_release: true, .. }) => self.select_only(Some(hit)),
             Some(Gesture::Drag { from, to, items }) => {
                 let on_other = self.hit(font, x, y).is_some_and(|i| !items.contains(&i));
                 if on_other || !self.area.contains(x, y) {
@@ -2673,6 +2756,11 @@ impl Desktop {
     /// folder. Icons being dragged themselves are never one.
     pub fn drop_target(&self, font: &Font, x: i32, y: i32, dragged: &[String]) -> Option<usize> {
         let i = self.hit(font, x, y)?;
+        // (Windows 7's Details: a click takes the whole row, but dropped files go into a folder only
+        // on its picture or name; beside them they go into the folder shown, as before the rows.)
+        if self.seven_details() && !self.on(font, i, x, y) {
+            return None;
+        }
         let item = &self.items[i];
         if dragged.iter().any(|d| d.eq_ignore_ascii_case(&item.id)) {
             return None;

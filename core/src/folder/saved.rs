@@ -73,6 +73,10 @@ pub struct Saved {
     /// The Explorer window (the one with the tree) as it was last closed: one place for all of
     /// them, as Windows kept one.
     pub explorer: Option<Window>,
+    /// Windows 7's Explorer window as it was last closed: one place and size for every folder, as
+    /// Windows 7 kept one (the Reference PC, 2026-12-30: another folder opened where and as large
+    /// as the last one closed, maximized too). Apart from the older looks' (`windows`, `explorer`).
+    pub seven_window: Option<Window>,
     /// How wide the tree's pane was last made (1× pixels; `None`: the look's own width).
     pub tree_width: Option<i32>,
     /// 98 and 2000: the folders whose own windows were closed with the tree showing (2000's
@@ -233,6 +237,7 @@ impl Default for Saved {
             xp_task_boxes: BTreeMap::new(),
             windows: BTreeMap::new(),
             explorer: None,
+            seven_window: None,
             tree_width: None,
             tree_folders: Default::default(),
             views: BTreeMap::new(),
@@ -362,14 +367,21 @@ impl Saved {
                 }
                 continue;
             }
-            if let Some(rest) = line.strip_prefix("explorer ") {
+            let one = |rest: &str| {
                 let n: Vec<i32> = rest.split(' ').filter_map(|p| p.parse().ok()).collect();
-                if let [x, y, w, h, max] = n[..]
-                    && w > 0
-                    && h > 0
-                {
-                    saved.explorer = Some(Window { x, y, w, h, maximized: max == 1, arrange: Arrange::default(), auto_arrange: false });
+                match n[..] {
+                    [x, y, w, h, max] if w > 0 && h > 0 => Some(Window { x, y, w, h, maximized: max == 1, arrange: Arrange::default(), auto_arrange: false }),
+                    _ => None,
                 }
+            };
+            if let Some(rest) = line.strip_prefix("explorer ") {
+                saved.explorer = one(rest).or(saved.explorer);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("seven_window ") {
+                // (a place far beyond any screen is no place, nor may its sums overflow)
+                let sane = |w: &Window| [w.x, w.y, w.w, w.h].iter().all(|n| (-1_000_000..=1_000_000).contains(n));
+                saved.seven_window = one(rest).filter(sane).or(saved.seven_window);
                 continue;
             }
             let Some(rest) = line.strip_prefix("window ") else { continue };
@@ -412,6 +424,9 @@ impl Saved {
         }
         if let Some(e) = &self.explorer {
             out += &format!("explorer {} {} {} {} {}\n", e.x, e.y, e.w, e.h, i32::from(e.maximized));
+        }
+        if let Some(e) = &self.seven_window {
+            out += &format!("seven_window {} {} {} {} {}\n", e.x, e.y, e.w, e.h, i32::from(e.maximized));
         }
         for key in &self.tree_folders {
             out += &format!("tree {key}\n");
@@ -600,6 +615,13 @@ mod tests {
     fn what_is_written_reads_back() {
         let mut s = Saved { status_bar: false, tree_width: Some(230), ..Saved::default() };
         s.explorer = Some(Window { x: 0, y: 0, w: 600, h: 411, maximized: false, arrange: Arrange::default(), auto_arrange: false });
+        // Windows 7's window apart from the older looks' (GitHub issue 113, 2), whichever is there.
+        s.seven_window = Some(Window { x: -1200, y: 40, w: 900, h: 640, maximized: true, arrange: Arrange::default(), auto_arrange: false });
+        let alone = Saved { seven_window: s.seven_window.clone(), ..Saved::default() };
+        assert_eq!(Saved::parse(&alone.text()), alone);
+        assert!(!Saved::default().text().contains("seven_window"), "nothing of it for one who never had the 7 window");
+        assert_eq!(Saved::parse("seven_window 2147483600 2 800 600 0\n").seven_window, None, "far beyond any screen");
+        assert_eq!(Saved::parse("seven_window 1 2 0 5 0\nseven_window 1 2 3\n").seven_window, None, "nonsense is no place");
         s.tree_folders.insert("c:\\with tree".into());
         let w = Window { x: 44, y: -3, w: 265, h: 219, maximized: false, arrange: Arrange::Date, auto_arrange: true };
         s.remember("c:\\users\\x\\letters with spaces", w.clone());

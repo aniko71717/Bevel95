@@ -3752,3 +3752,16 @@ Measured at 96 DPI on the Windows 7 Reference PCs (window pixels, the frame 8 wi
   Switch User, Log off, Restart, (Sleep), Hibernate, Shut Down.
 - **Run**: 413 x 210 at (8, 356) (4 above the bar's top at 570): Windows 7's Run's client, two rows higher in the window.
 - **The Start menu's arrow menu**: Switch User, Log Off, Lock | Restart | Sleep, Hibernate, Shut Down.
+
+## Windows 7: the starting button, Explorer's rows, Libraries, Delete (2026-12-30, the Windows 7 Reference PCs)
+
+- **A pinned button's start**: the light seen from about 134 ms, strongest at 225 ms, gone at about 1.1 s; the frame holds to
+  5,050 ms and fades in 1,050 ms.
+- **Details, a row**: from the list's edge to 3 px before the last column's end. Pointed at: frame B8D6FB, fill FAFCFD to
+  EBF3FD; selected: 7DA2CE, EBF4FD to C1DBFC. The selection rectangle: border 3399FF, over FCFCFC A8CAEC.
+- **Libraries**: "Libraries" 006E12, the line under it 5A6779, the rule D6E5F5 at 55 px; tiles 250 x 52, the first at
+  (15, 62), 254 across and 56 down; the type 6D6D6D. PROVISIONAL: the title in 15 px letters (Windows 7's about 20), the plain
+  ground where Windows 7's was a pale blue at the top.
+- **Delete** (client): one item 480 x 210, several 480 x 79; the question at (60, 12), the name at (190, 38), lines 15
+  apart, the picture 120 px at (62, 37), the small one 38 px at (11, 10) (PROVISIONAL: Windows stretched it to about 37 x 39);
+  Yes and No 87 x 24 at x 276 and 377, y 173 or 42.

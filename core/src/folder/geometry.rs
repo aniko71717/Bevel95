@@ -18,6 +18,7 @@ struct TileKey {
     items: u64,
     columns: Columns,
     xp: bool,
+    libraries: bool,
     width: i32,
 }
 
@@ -43,6 +44,7 @@ impl FolderWindow {
             items: self.view.items_revision(),
             columns: self.view.details,
             xp: self.view.xp_window,
+            libraries: self.view.seven_libraries(),
             width: self.view.area().w,
         };
         let content = if let Some(tiles) = self.tiles.get().filter(|t| t.key == key) {

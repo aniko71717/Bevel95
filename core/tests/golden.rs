@@ -4056,6 +4056,14 @@ fn xp_scenes() -> Vec<Scene> {    use bevel_core::paint::PointerPart;
         ] {
             scenes.push(Scene { section, name: format!("win7-{window}-basic-{label}"), caption, image: framed_scene(window, q, true, false) });
         }
+        for (window, caption) in [
+            ("delete-file", "Windows 7's own Delete File question (GitHub issue 113; the Reference PC, 2026-12-30): one file to the Recycle Bin, its picture and facts"),
+            ("delete-folder", "Windows 7's own Delete Folder question: one folder to the Recycle Bin"),
+            ("delete-several", "Windows 7's own Delete Multiple Items question: four items to the Recycle Bin"),
+            ("delete-for-good", "Windows 7's own Delete Multiple Items question before the Recycle Bin is emptied"),
+        ] {
+            scenes.push(Scene { section, name: format!("win7-{window}-basic-{label}"), caption, image: framed_scene(window, q, true, false) });
+        }
         scenes.push(Scene {
             section,
             name: format!("vista-settings-theme-{label}"),
@@ -4346,6 +4354,19 @@ fn framed_scene(which: &str, quarters: i32, basic: bool, vista: bool) -> Framebu
         "size-question" => {
             let w = bevel_core::delete_confirm::ConfirmWindow::new(Era::Win2000, bevel_core::delete_confirm::Question::KeepSize, false);
             drawn(SevenFramed::new(w, glass()), quarters, &f, theme)
+        }
+        // Windows 7's own Delete questions (GitHub issue 113), made-up names.
+        "delete-file" | "delete-folder" | "delete-several" | "delete-for-good" => {
+            use bevel_core::delete_confirm::{ConfirmWindow, Question};
+            use bevel_core::delete_seven::Details;
+            let when = "11/25/2026 3:03 PM";
+            let (question, details) = match which {
+                "delete-file" => (Question::File("Notes".into()), Details::new(r"C:\p\Notes.txt", "Notes", false, "Text Document", 3, when)),
+                "delete-folder" => (Question::Folder("Archive".into()), Details::new(r"C:\p\Archive", "Archive", true, "", 0, when)),
+                "delete-several" => (Question::Several(4), Details::default()),
+                _ => (Question::EmptySeveral(4), Details::default()),
+            };
+            drawn(SevenFramed::new(ConfirmWindow::new(Era::Win2000, question, true).in_seven(details), glass()), quarters, &f, theme)
         }
         _ => {
             let shown = bevel_core::datetime::Moment { year: 2026, month: 12, day: 16, hour: 10, minute: 9, second: 30 };

@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 
 use bevel_core::aero_controls::Glass;
 use bevel_core::delete_confirm::{ConfirmWindow, Part, Question};
+use bevel_core::delete_seven::Details;
 use bevel_core::desktop::ItemKind;
 use bevel_core::seven::framed::SevenFramed;
 use bevel_core::rename_warning::{self, Part as WarningPart, RenameWarning};
@@ -45,6 +46,8 @@ enum Pending {
 
 thread_local! {
     static PENDING: RefCell<Option<Pending>> = const { RefCell::new(None) };
+    /// The questions asked so far on this thread: which one is open (`take_over`).
+    static ASKED: Cell<u64> = const { Cell::new(0) };
 }
 
 /// The question; under the bar's 7 and Vista styles in that style's frame and controls
@@ -113,6 +116,7 @@ fn drop_pending() {
 /// (the safety review of 2026-11-18, C1).
 fn take_over(pending: Pending, close_open: impl FnOnce()) {
     close_open();
+    ASKED.with(|a| a.set(a.get() + 1));
     PENDING.with(|p| *p.borrow_mut() = Some(pending));
 }
 
@@ -154,21 +158,83 @@ impl Place {
 /// the Recycle Bin shows it as it is, full or empty: read on a thread of its own first, as for
 /// Empty Recycle Bin (`ask_empty`).
 fn ask(place: Place, question: Question, pending: Pending, by_keyboard: bool) {
+    // Windows 7's own question names the one item with its picture and facts. The question comes at
+    // once (the next key must find it, never the folder's window behind it), with the name; the facts
+    // are read on a thread of their own (nothing is touched) and are added to that same question if it
+    // is still open: a late answer never opens, replaces or closes anything (the review of 2026-12-31, 2).
+    if let (Some(path), true) = (one_file(&pending), asks_as_seven(&place, &question, &pending)) {
+        let (name, folder) = (one_name(&question), matches!(question, Question::Folder(_)));
+        open(place, question, pending, by_keyboard, false, Details::named(&path, &name));
+        let asked = ASKED.with(Cell::get);
+        crate::off_thread::run("delete question", move || facts(&path, &name, folder), move |details| {
+            if ASKED.with(Cell::get) == asked && PENDING.with(|p| matches!(*p.borrow(), Some(Pending::Delete(_)))) {
+                kit::update::<ConfirmHost>(|h| h.form.seven_facts(details));
+            }
+        });
+        return;
+    }
     if !(place.look.theme.colors.luna && question.to_bin()) {
-        return open(place, question, pending, by_keyboard, false);
+        return open(place, question, pending, by_keyboard, false, Details::default());
     }
     let started = crate::off_thread::run("recycle bin picture", file_ops::recycle_bin_count, move |n: i64| {
-        open(place, question, pending, by_keyboard, n > 0);
+        open(place, question, pending, by_keyboard, n > 0, Details::default());
     });
     if !started {
         log("a delete question: the Recycle Bin could not be read off the window's thread; no question");
     }
 }
 
-fn open(place: Place, question: Question, pending: Pending, by_keyboard: bool, bin_full: bool) {
+/// Whether the question is asked in Windows 7's own window (`delete_seven`): under its frame, not
+/// Vista's (whose own was never measured). Undo Copy's question keeps the shared words: its copies go
+/// to the Recycle Bin, and Windows 7's words for these questions say "permanently".
+fn asks_as_seven(place: &Place, question: &Question, pending: &Pending) -> bool {
+    place.seven.as_ref().is_some_and(|g| !g.vista)
+        && bevel_core::delete_seven::has(question)
+        && matches!(pending, Pending::Delete(_) | Pending::EmptyRecycleBin(..))
+}
+
+/// The path of the one file or folder about to go to the Recycle Bin.
+fn one_file(pending: &Pending) -> Option<String> {
+    match pending {
+        Pending::Delete(targets) => match targets.as_slice() {
+            [one] => Some(one.id.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn one_name(question: &Question) -> String {
+    match question {
+        Question::File(name) | Question::Folder(name) => name.clone(),
+        _ => String::new(),
+    }
+}
+
+/// What Windows 7's question says of the item at `path` (read only; what cannot be read is left out).
+fn facts(path: &str, name: &str, folder: bool) -> Details {
+    use std::os::windows::fs::MetadataExt;
+    crate::com::init();
+    let meta = std::fs::symlink_metadata(path).ok();
+    let when = meta.as_ref().map_or(0, |m| crate::shell::local_time(if folder { m.creation_time() } else { m.last_write_time() }));
+    let date = bevel_core::desktop_icons::date_text(Era::Win2000, when);
+    let type_name = if folder { String::new() } else { crate::shell::names(path).map(|n| n.1).unwrap_or_default() };
+    let mut details = Details::new(path, name, folder, &type_name, meta.as_ref().map_or(0, |m| m.len()), &date);
+    // Windows 7's own pictures for the kinds it is drawn with in the Explorer; else the item's own.
+    if !folder && !bevel_core::delete_seven::has_own_picture(path) {
+        details.picture = crate::shell::largest_file_icon(path);
+    }
+    details
+}
+
+fn open(place: Place, question: Question, pending: Pending, by_keyboard: bool, bin_full: bool, details: Details) {
+    let seven = asks_as_seven(&place, &question, &pending);
     take_over(pending, kit::close::<ConfirmHost>);
     let mut form = ConfirmWindow::new(place.era, question, by_keyboard);
     form.bin_full = bin_full;
+    if seven {
+        form = form.in_seven(details);
+    }
     let work = place.work;
     let form = SevenFramed::new(form, place.seven);
     let opened = kit::open_as(place.kind, ConfirmHost { form }, place.look, |w, h| {

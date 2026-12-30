@@ -20,6 +20,8 @@ pub enum Place {
     MyComputer,
     /// The Recycle Bin (Windows' own, read through the shell: `recycle`).
     RecycleBin,
+    /// Windows 7's Libraries (its Explorer only: `seven::places`).
+    Libraries,
     /// A folder or a drive's root ("C:\"), by its path.
     Folder(String),
 }
@@ -37,7 +39,7 @@ impl Place {
             Place::MyComputer => (era == Era::Win2000).then_some(Place::Desktop),
             // 2000's Up went to the Desktop; 98's was grayed (*-truecolor-recycle-*); 95's toolbar
             // was off (PROVISIONAL: as 98).
-            Place::RecycleBin => (era == Era::Win2000).then_some(Place::Desktop),
+            Place::RecycleBin | Place::Libraries => (era == Era::Win2000).then_some(Place::Desktop),
             Place::Folder(p) if is_root(p) => Some(Place::MyComputer),
             Place::Folder(p) => {
                 let trimmed = p.trim_end_matches('\\');

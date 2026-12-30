@@ -217,6 +217,8 @@ pub struct ConfirmWindow {
     /// reach its buttons (a very long name), then the buttons and the bottom move down by that much
     /// so no line is cut or covered (2026-12-09).
     taller: i32,
+    /// Windows 7's own question (`delete_seven`), under its frame: the item's picture and facts.
+    seven: Option<crate::delete_seven::Details>,
 }
 
 /// The gap kept between the question's last line and the buttons when the box grows.
@@ -235,6 +237,43 @@ impl ConfirmWindow {
             active: true,
             keys: era.always_shows_keys() || by_keyboard,
             taller: 0,
+            seven: None,
+        }
+    }
+
+    /// The question as Windows 7 asked it (`delete_seven`), where it had one; for the window inside
+    /// Windows 7's frame only (`seven::framed`).
+    pub fn in_seven(mut self, details: crate::delete_seven::Details) -> ConfirmWindow {
+        self.seven = crate::delete_seven::has(&self.question).then_some(details);
+        self
+    }
+
+    /// The item's facts, read since the question opened (its words, size and buttons stay).
+    pub fn seven_facts(&mut self, details: crate::delete_seven::Details) {
+        if let Some(shown) = &mut self.seven {
+            *shown = details;
+        }
+    }
+
+    fn yes_and_no(&self, fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts) {
+        for (part, label) in [(Part::Yes, "&Yes"), (Part::No, "&No")] {
+            let focused = self.focus == part;
+            let r = self.rect(part).unwrap_or_default();
+            // (Windows 7's button picture keeps a clear ring round its edge: laid one pixel wider each
+            // side, its edge is the button's, as in its Shut Down Windows.)
+            let r = if self.seven.is_some() { r.inset(-1, -1, -1, -1) } else { r };
+            dialog::push_button(
+                fb,
+                theme,
+                fonts.regular,
+                r,
+                label,
+                focused,
+                self.pressed == Some(part),
+                self.active && self.keys && focused,
+                true,
+                self.keys,
+            );
         }
     }
 }
@@ -243,13 +282,20 @@ impl Form for ConfirmWindow {
     type Part = Part;
 
     fn title(&self) -> &str {
-        self.question.title()
+        if self.seven.is_some() { crate::delete_seven::title(&self.question) } else { self.question.title() }
     }
     fn size(&self) -> (i32, i32) {
+        if self.seven.is_some() {
+            return crate::delete_seven::size(&self.question, self.taller);
+        }
         let (w, h) = self.question.layout().size;
         (w, h + self.taller)
     }
     fn layout(&mut self, fonts: &Fonts) {
+        if self.seven.is_some() {
+            self.taller = crate::delete_seven::extra_rows(&self.question, fonts.regular);
+            return;
+        }
         // The template's size as measured; taller only when the lines would reach the buttons.
         let l = self.question.layout();
         let lines = dialog::wrap(fonts.regular, &self.question.text(), l.text_right - l.text.0).len() as i32;
@@ -259,7 +305,7 @@ impl Form for ConfirmWindow {
         let l = self.question.layout();
         let close = ButtonLook {
             button: TitleButton::Close,
-            rect: window::title_button_rect(l.size.0, TitleButton::Close),
+            rect: self.rect(Part::Close).unwrap_or_default(),
             pressed: self.pressed == Some(Part::Close),
             enabled: true,
         };
@@ -269,6 +315,11 @@ impl Form for ConfirmWindow {
             fonts,
             &Frame { era: self.era, title: self.title(), active: self.active, icon: None, buttons: &[close] },
         );
+        if let Some(details) = &self.seven {
+            crate::delete_seven::paint(fb, fonts.regular, &self.question, details, theme.colors.text);
+            self.yes_and_no(fb, theme, fonts);
+            return;
+        }
         match self.question.picture() {
             Some(k) if theme.colors.luna => fb.draw_icon(&xp_picture(k, self.bin_full), ICON_AT.0, ICON_AT.1),
             Some(k) => crate::colors16::draw_picture(fb, theme, &picture(self.era, k), ICON_AT.0, ICON_AT.1),
@@ -279,23 +330,15 @@ impl Form for ConfirmWindow {
         for (n, line) in dialog::wrap(font, &self.question.text(), l.text_right - l.text.0).iter().enumerate() {
             font.draw(fb, l.text.0, l.text.1 + 13 * n as i32, line, theme.colors.text);
         }
-        for (part, label) in [(Part::Yes, "&Yes"), (Part::No, "&No")] {
-            let focused = self.focus == part;
-            dialog::push_button(
-                fb,
-                theme,
-                font,
-                self.rect(part).unwrap_or_default(),
-                label,
-                focused,
-                self.pressed == Some(part),
-                self.active && self.keys && focused,
-                true,
-                self.keys,
-            );
-        }
+        self.yes_and_no(fb, theme, fonts);
     }
     fn rect(&self, part: Part) -> Option<Rect> {
+        if self.seven.is_some() {
+            return Some(match part {
+                Part::Yes | Part::No => crate::delete_seven::button(&self.question, self.taller, part == Part::No),
+                Part::Close => window::title_button_rect(self.size().0, TitleButton::Close),
+            });
+        }
         let l = self.question.layout();
         let down = |r: Rect| Rect::new(r.x, r.y + self.taller, r.w, r.h);
         Some(match part {

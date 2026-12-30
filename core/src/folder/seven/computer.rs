@@ -97,7 +97,7 @@ impl FolderWindow {
             let mut c = self.view.cell(i);
             c.x -= list.x;
             c.y -= list.y;
-            let selected = self.view.is_selected(i);
+            let selected = self.view.is_selected(i) || self.view.drop_hover == Some(i);
             if selected || s.hot_item == Some(i) {
                 large::highlight(&mut tmp, c, self.active, selected);
             }

@@ -13,6 +13,7 @@ mod headers;
 mod large;
 pub mod navigation;
 pub mod pictures;
+pub mod places;
 
 pub const TOP: i32 = 65;
 const VK_F3: u16 = 0x72;
@@ -150,6 +151,7 @@ fn label(place: &Place) -> String {
         Place::Desktop => "Desktop".into(),
         Place::MyComputer => "Computer".into(),
         Place::RecycleBin => "Recycle Bin".into(),
+        Place::Libraries => "Libraries".into(),
     }
 }
 
@@ -164,6 +166,7 @@ impl FolderWindow {
 
     pub fn set_seven(&mut self, glass: Option<Glass>, place: Place) {
         self.view.seven_window = glass.is_some();
+        self.view.set_seven_libraries(glass.is_some() && place == Place::Libraries);
         if let Some(mut glass) = glass {
             art7::register();
             glass.active = self.active;
@@ -214,6 +217,7 @@ impl FolderWindow {
             s.context = None;
             s.bar.held = None;
             s.nav.follow(&p);
+            self.view.set_seven_libraries(p == Place::Libraries);
             s.place = p;
             s.search = empty_search();
             self.field.blur();
@@ -422,6 +426,7 @@ impl FolderWindow {
                     Place::Folder(p) => Some(p),
                     Place::MyComputer => Some("::my-computer".to_string()),
                     Place::Desktop => Some("::desktop".to_string()),
+                    Place::Libraries => Some(navigation::LIB.to_string()),
                     Place::RecycleBin => None,
                 };
             }
@@ -709,7 +714,7 @@ impl FolderWindow {
     }
     pub(super) fn seven_hover(&mut self, part: Option<Part>, x: i32, y: i32) -> bool {
         let Some(s) = &mut self.seven else { return false };
-        let item = if part == Some(Part::List) && self.view.mode() != ViewMode::Details {
+        let item = if part == Some(Part::List) {
             self.view.hit(font(), x, y)
         } else { None };
         let changed = std::mem::replace(&mut s.hot_item, item) != item;
@@ -827,6 +832,13 @@ fn selected(fb: &mut Framebuffer, r: Rect, active: bool) {
 
 fn icon(fb: &mut Framebuffer, state: i32, x: i32, y: i32) {
     art7::draw(fb, &art7::ITEMS, state, Rect::new(x, y, 16, 16));
+}
+fn place_icon(fb: &mut Framebuffer, place: &Place, x: i32, y: i32) {
+    if *place == Place::Libraries {
+        art7::draw(fb, &art7::TREE_ICONS, navigation::LIB_PICTURE, Rect::new(x, y, 16, 16));
+    } else {
+        icon(fb, kind(place), x, y);
+    }
 }
 fn kind(place: &Place) -> i32 {
     match place {
@@ -970,11 +982,10 @@ impl FolderWindow {
                 if m.selected == Some(i) {
                     selected(fb, Rect::new(r.x + 3, y, r.w - 6, 22), true);
                 }
-                let index = match dest {
-                    Destination::Place(p) => kind(p),
-                    _ => 1,
-                };
-                icon(fb, index, r.x + 7, y + 3);
+                match dest {
+                    Destination::Place(p) => place_icon(fb, p, r.x + 7, y + 3),
+                    _ => icon(fb, 1, r.x + 7, y + 3),
+                }
                 ft.draw(fb, r.x + 30, y + 3, &ft.elide(text, (r.w - 39).max(1)), 0xff000000);
             }
         }
@@ -999,7 +1010,7 @@ impl FolderWindow {
         }
         let ft = font();
         let y = l.field().y;
-        icon(fb, kind(&s.place), l.address.x + 5, y);
+        place_icon(fb, &s.place, l.address.x + 5, y);
         if writing {
             let r = l.field();
             let room = Rect::new(r.x - 3, l.address.y + 2, r.w + 3, l.address.h - 4);
@@ -1055,6 +1066,7 @@ impl FolderWindow {
         let pictures = self.file_pictures(s, self.rows_area());
         match self.view.mode() {
             ViewMode::Large => self.seven_large_files(fb, list, s, &pictures),
+            ViewMode::Tiles if s.place == Place::Libraries => self.seven_libraries(fb, list, s),
             ViewMode::Tiles => self.seven_drives(fb, list, s),
             _ => self.seven_headers(fb, list, s),
         }
@@ -1064,11 +1076,25 @@ impl FolderWindow {
             let text = font.elide(text, (list.w - 12).max(1));
             font.draw(fb, region.x + (region.w - font.measure(&text)) / 2, region.y + 14, &text, 0xff666666);
         }
-        if self.view.mode() == ViewMode::Details { self.seven_details(fb, list, region, &pictures); }
+        if self.view.mode() == ViewMode::Details { self.seven_details(fb, list, region, s, &pictures); }
+        self.seven_band(fb, region);
         self.seven_list_edges(fb, theme, region);
     }
 
-    fn seven_details(&self, fb: &mut Framebuffer, list: Rect, region: Rect, ready: &pictures::Ready) {
+    /// The selection rectangle being drawn with the mouse: Windows 7's blue one, see-through.
+    fn seven_band(&self, fb: &mut Framebuffer, region: Rect) {
+        let Some(band) = self.view.band_now() else { return };
+        let r = meet(band, region);
+        for y in r.y..r.bottom() {
+            for x in r.x..r.right() {
+                let edge = x == band.x || x == band.right() - 1 || y == band.y || y == band.bottom() - 1;
+                let under = fb.get(x, y);
+                fb.set(x, y, if edge { 0xff3399ff } else { crate::aero_motion::mix(under, 0xff3988d7, 110) });
+            }
+        }
+    }
+
+    fn seven_details(&self, fb: &mut Framebuffer, list: Rect, region: Rect, s: &Seven, ready: &pictures::Ready) {
         let font = font();
         for i in self.view.visible_items(region) {
             let cell = self.view.cell(i);
@@ -1077,12 +1103,21 @@ impl FolderWindow {
             if y < region.y || y + 16 > region.bottom() {
                 continue;
             }
-            if self.view.is_selected(i) {
-                selected(fb, Rect::new(list.x + 1, y - 1, list.w - 2, ROW_H), self.active);
+            // The whole row, to the end of the columns (the Reference PC: a click anywhere in it).
+            let chosen = self.view.is_selected(i) || self.view.drop_hover == Some(i);
+            if chosen || s.hot_item == Some(i) {
+                let row = self.view.seven_row(i);
+                let right = row.right().min(list.right() - 1);
+                let left = row.x.max(list.x + 1);
+                if right - left > 2 {
+                    large::highlight(fb, Rect::new(left, y - 1, right - left, ROW_H), self.active, chosen);
+                }
             }
             let x = cell.x + 3;
             if x >= list.x && x + 16 <= list.right() {
-                if let Some(icon) = ready.get(&i) {
+                if let Some(index) = places::of(item) {
+                    crate::kit_letters::stock_picture(fb, Rect::new(x, y, 16, 16), index, places::stock);
+                } else if let Some(icon) = ready.get(&i) {
                     pictures::draw(fb,Rect::new(x,y,16,16),icon);
                 } else if let Some(k) = pictures::small(item) {
                     icon(fb,k,x,y);

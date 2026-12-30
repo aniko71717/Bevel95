@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 mod nav_tests;
 #[path = "seven_folder/context.rs"]
 mod context_tests;
+#[path = "seven_folder/places.rs"]
+mod place_tests;
 
 fn read_png(path: &Path) -> Framebuffer {
     let file = BufReader::new(File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
