@@ -22,6 +22,8 @@
 pub mod address;
 pub mod art;
 pub mod bin;
+pub mod companion;
+mod companion_window;
 pub mod explorer;
 pub mod explorer_art;
 mod geometry;
@@ -185,6 +187,10 @@ pub enum Part {
     TabNew,
     TabNext,
     TabPrev,
+    /// XP's Search Companion (`companion`): a part of its sidebar, and something a key or a
+    /// double-click in it asked for.
+    Companion(companion::Hit),
+    CompanionAsked,
     /// A tab closed by a middle click (its id); the row's menu (the right button), on a tab (its
     /// id) or on the row (0).
     TabCloseOf(u64),
@@ -352,6 +358,14 @@ pub struct FolderWindow {
     pub tasks: xp_tasks::Pane,
     /// The window shows the Recycle Bin (`set_bin`): its columns, its menus, its web view page.
     pub bin: bool,
+    /// XP's Search Companion while it is open, and what it last asked of the platform.
+    companion: Option<Box<companion::Companion>>,
+    ask: Option<companion::Ask>,
+    /// The results show (as last applied), the address before them, and a caption to tell of.
+    results_on: bool,
+    address_before: String,
+    caption_changed: bool,
+    bold: Option<Font>,
 }
 
 /// Where the web view puts its panel: beside the icons, 98's band above them, or nowhere.
@@ -442,6 +456,12 @@ impl FolderWindow {
             xp: false,
             tasks: xp_tasks::Pane::default(),
             bin: false,
+            companion: None,
+            results_on: false,
+            address_before: String::new(),
+            caption_changed: false,
+            ask: None,
+            bold: None,
         };
         w.view.active = true;
         w.view.keep_order(!files);
@@ -504,6 +524,10 @@ impl FolderWindow {
         self.bar.hot_go = false;
         self.bar.pressed_go = false;
         self.tab_row.close_look = 0;
+        if let Some(c) = &mut self.companion {
+            c.blur();
+        }
+        self.ask = None;
         if self.view.renaming().is_some() && !self.view.is_asking() {
             self.view.rename_key(EditKey::Escape, false);
         }
@@ -555,6 +579,7 @@ impl FolderWindow {
     /// look reaches a tab behind through it), the web view's fonts are shared.
     pub fn shed_window_parts(&mut self) {
         self.tree = pane::Tree::new();
+        self.companion = None;
     }
 
     /// Another tab comes to the front of this window (brief 110): what belongs to the window and
@@ -581,9 +606,12 @@ impl FolderWindow {
         self.bar.show_keys = other.bar.show_keys;
         self.tab_place = other.tab_place;
         self.tab_row = other.tab_row.clone();
+        // The Search Companion is the window's, as the tree is: its search goes on.
+        self.companion = other.companion.clone().filter(|_| self.xp);
+        self.search_sync();
         // The tree shown or hidden in another tab (the second review's N4): 2000's Folders
         // button as the tree is, and the icons in rows for the new width, as `show_tree` does.
-        self.bar.checked = if self.tree_shown && self.era == Era::Win2000 { vec![Tool::Folders] } else { Vec::new() };
+        self.update_checked();
         self.tree_focus &= self.tree_shown;
         self.forget_passing();
         self.fit();
@@ -864,9 +892,11 @@ impl FolderWindow {
         self.view.set_era(era);
         self.list = None;
         self.bar = explorer::State::default();
-        if self.tree_shown && era == Era::Win2000 {
-            self.bar.checked = vec![Tool::Folders];
+        if !self.xp {
+            self.companion = None;
+            self.search_sync();
         }
+        self.update_checked();
         self.update_grayed();
         self.fit();
     }
@@ -895,6 +925,8 @@ impl FolderWindow {
     }
 
     pub fn show_place(&mut self, title: &str, icon: Icon, files: bool, address: &str, place_icon: Icon) {
+        // Another place: the search's results are left.
+        self.hide_results();
         self.title = title.to_string();
         self.place_name = title.to_string();
         self.disk_free = None;
@@ -943,7 +975,11 @@ impl FolderWindow {
         self.title = title.to_string();
         self.place_name = title.to_string();
         self.icon = icon;
-        self.field.place_known(address);
+        if self.results_on {
+            self.address_before = address.to_string();
+        } else {
+            self.field.place_known(address);
+        }
         self.place_icon = Some(place_icon);
         self.fit();
     }
@@ -1021,9 +1057,12 @@ impl FolderWindow {
             }
             self.list = None;
             self.bar = explorer::State::default();
-            if self.tree_shown {
-                self.bar.checked = vec![Tool::Folders];
+            self.update_checked();
+            if !xp {
+                self.companion = None;
+                self.search_sync();
             }
+            self.update_checked();
             self.update_grayed();
             self.fit();
         }
@@ -1155,7 +1194,7 @@ impl FolderWindow {
     /// Options, XP's "Show common tasks in folders"), the tree off (XP showed one or the other),
     /// and a window wide enough (`xp_tasks::MIN_INSIDE_W`, PROVISIONAL).
     fn tasks_rect(&self) -> Option<Rect> {
-        if !self.xp || !self.web.on || self.web.fonts.is_none() || self.tree_shown {
+        if !self.xp || !self.web.on || self.web.fonts.is_none() || self.tree_shown || self.companion.is_some() {
             return None;
         }
         let whole = self.whole_inside();
@@ -1305,6 +1344,9 @@ impl FolderWindow {
         if !self.nav.up {
             g.push(Tool::Up);
         }
+        if self.results_on {
+            g.retain(|t| !matches!(t, Tool::Back | Tool::Up));
+        }
         self.bar.grayed = g;
     }
 
@@ -1441,6 +1483,13 @@ impl FolderWindow {
     /// Where the list (and with the tree, both panes) go: from below the menu bar or the rebar to
     /// the status bar.
     fn panes_area(&self) -> Rect {
+        let r = self.outer_area();
+        // The Search Companion takes the left; the files have what is left.
+        let side = self.companion.as_ref().map_or(0, |_| companion::WIDTH.min(r.w.max(0)));
+        Rect::new(r.x + side, r.y, r.w - side, r.h)
+    }
+
+    fn outer_area(&self) -> Rect {
         if self.is_seven() { return self.seven_inside(); }
         let f = self.frame();
         let (above, after_menu, over_panes) = self.row_shifts();
@@ -1541,12 +1590,16 @@ impl FolderWindow {
     /// Shows or hides the tree (98's View > Explorer Bar, 2000's Folders, the bar's close
     /// button). The icons are put in rows for the new width, as both Windows did.
     pub fn show_tree(&mut self, shown: bool) {
+        if shown {
+            self.companion = None;
+            self.search_sync();
+        }
         if self.tree_shown == shown {
             return;
         }
         self.tree_shown = shown;
         self.tree_focus = shown;
-        self.bar.checked = if shown && self.era == Era::Win2000 { vec![Tool::Folders] } else { Vec::new() };
+        self.update_checked();
         if !shown {
             self.split_drag = None;
         }
@@ -2522,7 +2575,7 @@ impl Form for FolderWindow {
     type Part = Part;
 
     fn title(&self) -> &str {
-        &self.title
+        self.shown_title()
     }
 
     fn size(&self) -> (i32, i32) {
@@ -2532,6 +2585,12 @@ impl Form for FolderWindow {
     fn layout(&mut self, fonts: &Fonts) {
         if self.font.is_none() {
             self.replace_font(Some(fonts.regular.clone()));
+        }
+        if self.bold.is_none() {
+            self.bold = Some(fonts.bold.clone());
+        }
+        if let Some(c) = &mut self.companion {
+            c.set_fonts(fonts);
         }
         let delta = self.frame() - window::FRAME;
         self.menu_base = window::menu_bar_layout(fonts, self.titles()).into_iter().map(|r| Rect::new(r.x + delta, r.y + delta, r.w, r.h)).collect();
@@ -2556,7 +2615,7 @@ impl Form for FolderWindow {
         }
         let c = &theme.colors;
         let pressed = self.pressed.and_then(|p| self.title_button(p));
-        window::paint_sizable_frame(fb, theme, fonts, self.era, &self.title, &self.icon, self.active, pressed, self.maximized);
+        window::paint_sizable_frame(fb, theme, fonts, self.era, self.shown_title(), self.shown_icon(), self.active, pressed, self.maximized);
         if self.explorer() {
             let mut bar = self.bar.clone();
             bar.chosen_title = self.chosen;
@@ -2567,7 +2626,7 @@ impl Form for FolderWindow {
             explorer::paint(fb, theme, fonts, self.era, &self.chrome, self.titles(), &bar);
             let f = &self.field;
             let look = explorer::AddressLook {
-                icon: self.place_icon.as_ref(),
+                icon: self.shown_place_icon(),
                 text: &f.text,
                 selection: (f.focused && self.active).then(|| f.selection()),
                 caret: (f.focused && self.active && f.caret_on).then_some(f.caret),
@@ -2649,6 +2708,7 @@ impl Form for FolderWindow {
                 let active = self.view.active && !(self.tree_shown && self.tree_focus);
                 // XP: its selection colours (316AC5; ECE9D8 behind).
                 let files = if self.xp { &crate::theme::WINXP_FILES } else { theme };
+                // XP's search window: the glass lies under the files.
                 self.view.paint_as(fb, files, fonts, rows, active);
             }
             if self.view.mode() == ViewMode::Details && shown.w > 0 && shown.h > 0 && !self.barricaded() {
@@ -2691,12 +2751,22 @@ impl Form for FolderWindow {
         if self.status_bar {
             self.paint_status(fb, theme, fonts.regular);
         }
+        if let Some(c) = &self.companion {
+            let held = match self.pressed {
+                Some(Part::Companion(h)) => Some(h),
+                _ => None,
+            };
+            c.paint(fb, fonts, self.outer_area(), held, self.active);
+        }
         if let (Some(x), Some(l)) = (self.split_drag, self.pane_layout()) {
             pane::paint_drag_line(fb, x, l.split.y, l.split.h);
         }
         if let (Some((frame, top, shown)), Some((rows, hot))) = (self.list_shown(), &self.list) {
             let end = (top + shown).min(rows.len());
             explorer::paint_list(fb, if self.xp { &crate::theme::WINXP_FILES } else { theme }, fonts, frame, &rows[top..end], hot.and_then(|h| h.checked_sub(top)));
+        }
+        if let Some(c) = &self.companion {
+            c.paint_over(fb, fonts, self.outer_area());
         }
     }
 
@@ -2727,6 +2797,12 @@ impl Form for FolderWindow {
                 tabs::Hit::Close => Part::TabClose,
                 tabs::Hit::Empty => Part::TabRow,
             });
+        }
+        if !over_list
+            && let Some(c) = &self.companion
+            && let Some(h) = c.hit(self.outer_area(), x, y)
+        {
+            return Some(Part::Companion(h));
         }
         if self.explorer() {
             if let (Some((frame, top, shown)), Some((rows, _))) = (self.list_shown(), &self.list)
@@ -2802,6 +2878,11 @@ impl Form for FolderWindow {
             return Pointer::Text;
         }
         match self.hit(x, y) {
+            Some(Part::Companion(h)) => match self.companion.as_ref().and_then(|c| c.kind_of(h)) {
+                Some(true) => Pointer::Text,
+                Some(false) => Pointer::Hand,
+                None => Pointer::Arrow,
+            },
             Some(Part::Divider(_)) => Pointer::HeaderDivider,
             Some(Part::Split) if self.era == Era::Win95 => Pointer::Split95,
             Some(Part::Split) => Pointer::SizeWE,
@@ -2821,6 +2902,7 @@ impl Form for FolderWindow {
         }
         let w = self.size.0;
         match part {
+            Part::Companion(h) => self.companion.as_ref()?.rect_of(self.outer_area(), h),
             Part::Minimize => Some(window::sizable_button_rect(w, self.maximized, TitleButton::Minimize)),
             Part::Maximize => Some(window::sizable_button_rect(w, self.maximized, TitleButton::Maximize)),
             Part::Close => Some(window::sizable_button_rect(w, self.maximized, TitleButton::Close)),
@@ -2936,6 +3018,15 @@ impl Form for FolderWindow {
             if let Some(p) = part {
                 return Some(vec![Effect::Activate(p)]);
             }
+        }
+        // F3 (XP's own key) or Ctrl+G (the original script's): the Search Companion opens or closes.
+        let ctrl_g = mods.ctrl && !mods.shift && key == Key::Other(0x47);
+        let f3 = !mods.ctrl && !mods.shift && key == Key::Other(0x72);
+        if self.xp && (ctrl_g || f3) {
+            return Some(vec![Effect::Activate(Part::Tool(Tool::Search))]);
+        }
+        if let Some(effects) = self.companion_key(key, mods) {
+            return Some(effects);
         }
         let command = |c: Command| Some(vec![Effect::Activate(Part::Command(c))]);
         if let Some(effects) = self.list_key(key) {
@@ -3065,6 +3156,12 @@ impl Form for FolderWindow {
 
     fn typed(&mut self, ch: char) -> Vec<Effect<Part>> {
         if self.seven_menu_has_focus() || self.nav_focused() { return Vec::new(); }
+        if self.view.renaming().is_none()
+            && let Some(c) = self.companion.as_mut().filter(|c| c.has_keyboard())
+        {
+            c.typed(ch);
+            return Vec::new();
+        }
         if self.search7() && self.seven_input(&ch.to_string(), false) { return Vec::new(); }
         // A rename going on comes first, as for the keys (brief 97).
         if self.view.renaming().is_some() {
@@ -3132,6 +3229,12 @@ impl Form for FolderWindow {
         }
         if let Some(pressed) = self.seven_press(part, x, y) {
             return pressed;
+        }
+        if let Some(Part::Companion(h)) = part {
+            return self.companion_press(h, x, y);
+        }
+        if let Some(c) = &mut self.companion {
+            c.blur();
         }
         match part {
             Some(p @ (Part::Minimize | Part::Maximize | Part::Close)) => Press::Hold(p),
@@ -3293,6 +3396,9 @@ impl Form for FolderWindow {
     fn double_click(&mut self, x: i32, y: i32) -> Option<Vec<Effect<Part>>> {
         let font = self.font()?;
         let hit = self.hit(x, y);
+        if let Some(Part::Companion(h)) = hit {
+            return self.companion_double(h);
+        }
         if self.seven_double(hit, x) { return Some(Vec::new()); }
         match hit {
             // A double-click on the row's empty part: a new tab (brief 110).
@@ -3350,6 +3456,10 @@ impl Form for FolderWindow {
     }
 
     fn drag(&mut self, part: Part, _grab_y: i32, value: i32, x: i32, y: i32) -> bool {
+        if let Part::Companion(companion::Hit::Thumb) = part {
+            let area = self.outer_area();
+            return self.companion.as_mut().is_some_and(|c| c.drag_thumb(area, value, y));
+        }
         if let Some(changed) = self.nav_drag(part, value, x, y) { return changed; }
         if let Some(changed) = self.seven_drag(part, x) { return changed; }
         match part {
@@ -3544,6 +3654,9 @@ impl Form for FolderWindow {
             // the keyboard) and the keys go where the menu was opened.
             match part {
                 Some(Part::List) => {
+                    if let Some(c) = &mut self.companion {
+                        c.blur();
+                    }
                     self.field.blur();
                     self.list = None;
                     self.tree_focus = false;
@@ -3610,6 +3723,10 @@ impl Form for FolderWindow {
 
     fn wheel(&mut self, notches: i32) {
         if self.seven_wheel(notches) { return; }
+        let area = self.outer_area();
+        if self.companion.as_mut().is_some_and(|c| c.wheel(area, notches)) {
+            return;
+        }
         if self.tree_shown && self.tree_focus {
             let top = self.tree.top as i32 - 3 * notches;
             self.tree.top = top.max(0) as usize;
@@ -3626,6 +3743,11 @@ impl Form for FolderWindow {
     // Paste, Copy and the menu ask first whether a rename is going on, as the keys do (brief 97).
     fn paste(&mut self, text: &str) {
         if self.seven_input(text, true) { return; }
+        if self.view.renaming().is_none()
+            && let Some(c) = self.companion.as_mut().filter(|c| c.has_keyboard())
+        {
+            return c.paste(text);
+        }
         if self.view.renaming().is_some() {
             self.view.rename_paste(text);
         } else if self.field.focused {
@@ -3635,6 +3757,11 @@ impl Form for FolderWindow {
 
     fn take_copy(&mut self) -> Option<String> {
         if self.search7() { return self.seven.as_mut()?.search.copied.take(); }
+        if self.view.renaming().is_none()
+            && let Some(c) = self.companion.as_mut().filter(|c| c.has_keyboard())
+        {
+            return c.take_copy();
+        }
         if self.view.renaming().is_some() { self.view.rename_take_copy() } else { self.field.copied.take() }
     }
 
@@ -3668,13 +3795,16 @@ impl Form for FolderWindow {
 
     fn has_caret(&self) -> bool {
         if self.search7() { return true; }
-        self.view.renaming().is_some() || self.field.focused
+        self.view.renaming().is_some() || self.field.focused || self.companion.as_ref().is_some_and(|c| c.field().is_some())
     }
 
     fn blink(&mut self, on: bool) {
         if let Some(s) = &mut self.seven { s.search.caret_on = on; }
         self.field.caret_on = on;
         self.view.blink(on);
+        if let Some(c) = &mut self.companion {
+            c.blink(on);
+        }
     }
 
     /// The rename box while a name is renamed, else the address bar's box while it has the
@@ -3684,6 +3814,9 @@ impl Form for FolderWindow {
         if self.view.renaming().is_some() {
             let font = self.font.as_ref()?;
             return self.view.rename_box(font).map(|(b, _)| b);
+        }
+        if let Some(c) = self.companion.as_ref().filter(|c| c.field().is_some()) {
+            return c.caret_rect(self.outer_area());
         }
         if !(self.field.focused && self.explorer()) {
             return None;
@@ -3702,7 +3835,7 @@ impl Form for FolderWindow {
     /// again into the window's last picture. Anything that may lie over them (the address list,
     /// a line being dragged, XP's window) paints the whole window instead.
     fn paint_part(&self, fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts, part: Rect) -> bool {
-        if self.xp || self.list.is_some() || self.split_drag.is_some() || self.divider_drag.is_some() {
+        if self.xp || self.companion.is_some() || self.list.is_some() || self.split_drag.is_some() || self.divider_drag.is_some() {
             return false;
         }
         if Some(part) == self.status_rect() {
@@ -3714,7 +3847,7 @@ impl Form for FolderWindow {
         if self.explorer() && self.field.focused && self.view.renaming().is_none() && meet(part, self.chrome.combo) == part {
             let f = &self.field;
             let look = explorer::AddressLook {
-                icon: self.place_icon.as_ref(),
+                icon: self.shown_place_icon(),
                 text: &f.text,
                 selection: self.active.then(|| f.selection()),
                 caret: (self.active && f.caret_on).then_some(f.caret),
@@ -3749,6 +3882,12 @@ impl Form for FolderWindow {
         }
         let part = self.hit(x, y);
         if self.is_seven() { return self.seven_hover(part, x, y); }
+        let side = self.companion.as_mut().is_some_and(|c| {
+            c.hover(match part {
+                Some(Part::Companion(h)) => Some(h),
+                _ => None,
+            })
+        });
         let close = u8::from(part == Some(Part::TreeClose));
         let link = match part {
             Some(Part::WebLink(l)) => Some(l),
@@ -3782,13 +3921,14 @@ impl Form for FolderWindow {
         if !self.explorer() {
             return changed;
         }
-        self.set_hot(part) || changed
+        self.set_hot(part) || changed || side
     }
 
     fn pointer_left(&mut self) -> bool {
         if self.is_seven() { return self.seven_hover(None, 0, 0); }
         let changed = (std::mem::replace(&mut self.close_look, 0) != 0) | self.link_hot.take().is_some() | self.tasks.hot.take().is_some() | self.xp_hot.take().is_some();
-        (self.explorer() && self.set_hot(None)) || changed
+        let side = self.companion.as_mut().is_some_and(|c| c.hover(None));
+        (self.explorer() && self.set_hot(None)) || changed || side
     }
 }
 

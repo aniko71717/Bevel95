@@ -39,6 +39,7 @@ mod paint;
 mod paint_cursors;
 mod pointers;
 mod quick_launch;
+mod search;
 mod seven;
 mod seven4;
 mod seven_pointers;
@@ -166,6 +167,7 @@ const GROUPS: &[&[Entry]] = &[
     xp::ENTRIES,
     xp_kinds::ENTRIES,
     xp_window::ENTRIES,
+    search::ENTRIES,
     seven::ENTRIES,
     seven4::ENTRIES,
     vista::ENTRIES,
@@ -218,6 +220,8 @@ pub const IN_FILE: &[&str] = &[
     // The sheets the bar, the folder windows and the browser share.
     "file-icons/sheet",
     "explorer/sheet",
+    // Search Companion pictures and Rover animations used by the folder-window assistant.
+    "search/",
     "web/sheet",
     // Windows 2000's About banner (the games', the Calculator's, Notepad's and Paint's About).
     "about/banner",

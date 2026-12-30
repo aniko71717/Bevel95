@@ -3752,3 +3752,35 @@ Measured at 96 DPI on the Windows 7 Reference PCs (window pixels, the frame 8 wi
   Switch User, Log off, Restart, (Sleep), Hibernate, Shut Down.
 - **Run**: 413 x 210 at (8, 356) (4 above the bar's top at 570): Windows 7's Run's client, two rows higher in the window.
 - **The Start menu's arrow menu**: Switch User, Log Off, Lock | Restart | Sleep, Hibernate, Shut Down.
+
+## XP's Search Companion (`core::folder::companion`)
+
+XP's folder window only; the toolbar's Search, F3 and Ctrl+G open and close it, and Start > Search opens it on My Computer. It takes the left side, as the tree does (one of the two shows). Colours, the panel's 86 px free at the bottom for Rover and Rover's 80 x 80 come from the `search-panel.css` it was ported from. Provisional (that stylesheet gives neither, and no Reference PC was measured): width 217 (its right 4 pixels are a strip of window face), title row 22, the strip. The bar a running search shows is XP's marquee, its colours read from a screenshot (140 x 13; blocks of 6 x 7, 2 apart); its speed (8 pixels every 100 ms) is provisional.
+
+A search's results take the files' place in details view (Name, In Folder, Size, Type, Date Modified); the folder's own view is not changed. From the search until Back or Up (or the sidebar closes): the title bar, task button and address bar read "Search Results", the title bar and address icon is the results icon (from a user-supplied .ico), and the magnifier shows under the list. The column widths (180, 220, 70, 110, 130), header 20 and row 17 are provisional. The list has no menu, dragging, resizing or sorting yet.
+
+**Art** (`art/src/search.rs`, loaded by `core::folder::companion::art`): raw `.rgba` in the shared art file. Every Windows source named there is PROVISIONAL: the pictures are contributor-supplied PNG, ICO and WebM files, not cuts from XP at 100%. Sizes read from those files, in pixels:
+
+| Pictures | Size | Presumed Windows source |
+| --- | --- | --- |
+| `spinner` | 9 x 6 | `srchasst` folder or `shell32.dll` |
+| `learn`, `search-panel-hover`, `search-panel-inactive` | 14 x 16 | `srchasst` folder or `shell32.dll` |
+| `scrolldown`, `scrolldownhover` | 15 x 18 | `srchasst` folder or `shell32.dll` |
+| `speech` | 15 x 20 | `srchasst` folder or `shell32.dll` |
+| `search-next-inactive` | 16 x 14 | `srchasst` folder or `shell32.dll` |
+| `index` | 16 x 15 | `srchasst` folder or `shell32.dll` |
+| `internetsearch`, `mydocuments`, `mymusic`, `mypictures`, `myvideos`, `searchcomputer` | 16 x 16 | `shell32.dll` (`mycomputer`: perhaps `explorer.exe`) |
+| `go-small`, `preferences` | 16 x 16 | `srchasst` folder or `shell32.dll` |
+| `searchresults16` | 16 x 16 | supplied picture; file unknown |
+| `search-next-unavailable`, `search-next` | 17 x 15 | `srchasst` folder or `shell32.dll` |
+| `dropmarker-up`, `dropmarker` | 18 x 19 | `srchasst` folder or `shell32.dll` |
+| `mycomputer` | 24 x 24 | `shell32.dll` (`mycomputer`: perhaps `explorer.exe`) |
+| `newsearch` | 24 x 24 | `srchasst` folder or `shell32.dll` |
+| `hardrive`, `searchfile` | 32 x 32 | `shell32.dll` (`mycomputer`: perhaps `explorer.exe`) |
+| `help` | 32 x 32 | `srchasst` folder or `shell32.dll` |
+| `searchresults32` | 32 x 32 | supplied picture; file unknown |
+| `turnoff` | 48 x 48 | `srchasst` folder or `shell32.dll` |
+| `magnifier` | 162 x 150 | supplied picture; file unknown |
+| `balloon` | 180 x 40 | `srchasst` folder or `shell32.dll` |
+
+Rover (presumed `srchasst\chars\rover.acs`): 80 x 80, 110 ms a frame in the supplied WebM clips (not read from the `.acs`); frames: arrive 20, greet 8, hide 29, idle 1, searching 15, start-search 13, stop-search 23, trick1 33, trick2 25, trick3 23, trick4 36, trick5 25, trick6 20, trick7 21. `balloon` is the supplied picture reduced to 180 x 40, as `search-panel.css` sized it.

@@ -3417,7 +3417,7 @@ pub fn xp_start_action(item: bevel_core::xp_start::Item) {
         return;
     }
     match item {
-        Item::Right(Right::Search) => open_find(),
+        Item::Right(Right::Search) => xp_search(),
         Item::Right(Right::Run) => dialogs::open(DialogKind::Run),
         Item::LogOff => dialogs::open(DialogKind::LogOff),
         Item::TurnOff => dialogs::open(DialogKind::ShutDown),
@@ -3677,6 +3677,28 @@ pub(crate) fn launch_seven_slot(start: &str) {
     } else {
         window_list::launch(start);
     }
+}
+
+/// XP's Start > Search: Bevel95's XP folder window on My Computer with the Search Companion open
+/// (`folders.exe --search`). Quick Search instead with `xp_folders = windows`, or when the folder
+/// program cannot start.
+fn xp_search() {
+    if start_menu::own_folders_now()
+        && let Some(exe) = start_menu::companion_program("folders.exe")
+    {
+        let mut c = std::process::Command::new(&exe);
+        c.arg("--search");
+        match c.args(bevel_winkit::log::flag_for(&exe)).spawn() {
+            Ok(child) => {
+                // SAFETY: a plain call naming the child just started. A refusal only means the
+                // window comes forward by itself.
+                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id()) };
+                return log("Search (XP): Bevel95's Search Companion");
+            }
+            Err(e) => log(&format!("Search (XP): could not start the folder windows ({e}); Quick Search opens")),
+        }
+    }
+    open_find();
 }
 
 /// Windows Explorer under XP's style: My Documents with the Folders tree, in Bevel95's XP folder

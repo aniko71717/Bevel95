@@ -38,6 +38,7 @@ use bevel_core::folder::menus::{self, Command};
 use bevel_core::folder::saved::{Held, Kept, Relaid, Saved, ViewState, Window, full_id, kept, short_id};
 use bevel_core::folder::menus::Nav;
 use bevel_core::disk_box::{DiskBox, Part as DiskPart};
+use bevel_core::folder::companion::{self, Ask as SearchAsk, Places, Today};
 use bevel_core::folder::pane::{self, NodeKind, NodeSpec};
 use bevel_core::folder::options::{Choice, FolderOptions, Part as OptionsPart};
 use bevel_core::folder::web::{Guard, Kind as WebKind, Link, WebFonts};
@@ -497,6 +498,11 @@ thread_local! {
     /// Each window's id, for the readers' messages.
     static WINDOWS: RefCell<Vec<(usize, HWND, String)>> = const { RefCell::new(Vec::new()) };
     static LAST_CASCADE: Cell<Option<i32>> = const { Cell::new(None) };
+    /// Start > Search asked for a window with the Search Companion, not shown yet.
+    static SEARCH_WANTED: Cell<bool> = const { Cell::new(false) };
+    /// The Search Companion's preferences (kept while the program runs) and when it last ticked.
+    static SEARCH_PREFS: Cell<companion::Prefs> = Cell::new(companion::Prefs::default());
+    static SEARCH_TICK: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     static SAVED: RefCell<Saved> = RefCell::new(Saved::default());
     /// The window whose rename box waits for the extension warning's answer.
     static ASKING: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -1332,6 +1338,146 @@ fn items_ready(id: usize) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// XP's Search Companion (`core::folder::companion`). Nothing it finds or is asked is logged.
+
+/// The toolbar's Search (and Ctrl+G): the sidebar opens, or closes and its search stops.
+fn toggle_search(hwnd: HWND) {
+    let Some((open, tree)) = kit::with::<FolderHost, _>(|h| (h.form.search_open(), h.form.tree_shown)) else { return };
+    if open {
+        kit::update::<FolderHost>(|h| h.form.close_search());
+        search_caption(hwnd);
+        return;
+    }
+    // The sidebar takes the tree's place: the tree closes as its own button closes it.
+    if tree {
+        set_tree(hwnd, false);
+    }
+    let (places, today, prefs) = (search_places(), search_today(), SEARCH_PREFS.with(Cell::get));
+    kit::update::<FolderHost>(|h| h.form.open_search(places, today, prefs, Some(search_hidden)));
+}
+
+/// Start > Search: once its window is there, the sidebar opens in it (and stays open if it was).
+fn show_wanted_search(hwnd: HWND) {
+    if !SEARCH_WANTED.with(|w| w.replace(false)) {
+        return;
+    }
+    kit::scope::<FolderHost, _>(hwnd, || {
+        if !kit::with::<FolderHost, _>(|h| h.form.search_open()).unwrap_or(true) {
+            toggle_search(hwnd);
+        }
+    });
+}
+
+/// The task button and title bar follow the results ("Search Results" and its icon).
+fn search_caption(hwnd: HWND) {
+    let Some(Some((title, (small, big)))) = kit::with::<FolderHost, _>(|h| {
+        h.form.take_caption_change().then(|| (wide(h.form.shown_title()), h.form.caption_icons()))
+    }) else {
+        return;
+    };
+    // SAFETY: our own window and a null-terminated title (the task button shows it).
+    unsafe { SetWindowTextW(hwnd, title.as_ptr()) };
+    kit::set_program_icons::<FolderHost>(&small, &big);
+}
+
+/// What the sidebar asked for, once a click or key of its own is done.
+fn search_after(hwnd: HWND) {
+    let Some((job, ask, prefs)) =
+        kit::with::<FolderHost, _>(|h| (h.form.take_search_job(), h.form.take_search_ask(), h.form.search_prefs()))
+    else {
+        return;
+    };
+    if let Some(prefs) = prefs {
+        SEARCH_PREFS.with(|p| p.set(prefs));
+    }
+    search_caption(hwnd);
+    if let Some(job) = job
+        && let Err(e) = bevel_winkit::worker::spawn("search", move || job.run())
+    {
+        log(&format!("folders: could not start a search: {e}"));
+        kit::update::<FolderHost>(|h| h.form.search_job_failed());
+    }
+    match ask {
+        Some(SearchAsk::Open(path, true)) => navigate(hwnd, Some(Shows::Folder(path)), Go::New),
+        Some(SearchAsk::Open(path, false)) => {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let target = Target { id: path.to_string_lossy().into_owned(), name, kind: ItemKind::File };
+            // (A shortcut to a folder goes there in this window.)
+            let here = kit::with::<FolderHost, _>(|h| (hwnd as usize, h.id));
+            open_target_from(target, here, (bevel_winkit::elevate::asked_by_keys(), hwnd as usize));
+        }
+        // "Open containing folder": go there, and select it once it shows.
+        Some(SearchAsk::Reveal(path)) => {
+            let Some(parent) = path.parent().map(Path::to_path_buf) else { return };
+            navigate(hwnd, Some(Shows::Folder(parent)), Go::New);
+            let id = path.to_string_lossy().into_owned();
+            kit::update::<FolderHost>(|h| match h.form.view.index_of(&id) {
+                Some(i) => h.form.view.select_only(Some(i)),
+                None => h.select = Some(id),
+            });
+        }
+        Some(SearchAsk::Nothing | SearchAsk::Close) | None => {}
+    }
+}
+
+/// Where the sidebar's "Look in" can search: the drives (floppies left out) and the person's own
+/// folders.
+fn search_places() -> Places {
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
+    // SAFETY: a plain query.
+    let mask = unsafe { GetLogicalDrives() };
+    let drives = (2..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| {
+            let letter = char::from(b'A' + i);
+            (format!("{letter}:"), PathBuf::from(format!("{letter}:\\")))
+        })
+        .collect();
+    Places {
+        drives,
+        home: shell::profile_folder(),
+        documents: shell::documents_folder(),
+        pictures: shell::known_folder(&FOLDERID_Pictures),
+        music: shell::known_folder(&FOLDERID_Music),
+        videos: shell::known_folder(&FOLDERID_Videos),
+    }
+}
+
+/// Today's local date and the clock's distance from UTC, for the date criteria.
+fn search_today() -> Today {
+    // A FILETIME counts 100 ns from 1601; 1970 is this many seconds later.
+    const TO_1970: u64 = 11_644_473_600;
+    let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let utc = (unix + TO_1970) * 10_000_000;
+    let offset = (shell::local_time(utc) as i64 - utc as i64) / 10_000_000;
+    Today::at(unix as i64, offset)
+}
+
+fn search_hidden(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // FILE_ATTRIBUTE_HIDDEN
+    meta.file_attributes() & 0x2 != 0
+}
+
+/// The tick for Rover's animations and for a search that has finished.
+fn search_ticks() {
+    let now = std::time::Instant::now();
+    // (The timer rests when nothing waits: the first tick after a rest counts as one tick.)
+    let ms = SEARCH_TICK
+        .with(|t| t.replace(Some(now)))
+        .map(|then| now.duration_since(then).as_millis())
+        .filter(|&ms| ms <= 500)
+        .unwrap_or(100) as u32;
+    for hwnd in kit::windows::<FolderHost>() {
+        kit::scope::<FolderHost, _>(hwnd, || {
+            if kit::with::<FolderHost, _>(|h| h.form.search_tick(ms)).unwrap_or(false) {
+                kit::update::<FolderHost>(|_| {});
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Opening windows.
 
 // ---------------------------------------------------------------------------------------------
@@ -2148,6 +2294,7 @@ fn bring_forward(shows: &Shows, exploring: bool) -> bool {
         SetForegroundWindow(hwnd);
     }
     bevel_winkit::util::take_focus(hwnd);
+    show_wanted_search(hwnd);
     true
 }
 
@@ -2425,7 +2572,7 @@ fn apply_facts(hwnd: HWND, id: usize, facts: Facts) {
             if before > 0 {
                 log(&format!("folders: a place's reading came after its items: {before} items shown, {} after it", h.form.view.items.len()));
             }
-            changed = Some((wide(&h.form.title), h.form.icon.clone()));
+            changed = Some((wide(h.form.shown_title()), h.form.caption_icons().0));
         });
         changed
     });
@@ -2602,6 +2749,7 @@ fn create_window(shows: Shows, exploring: bool, facts: Facts) -> Option<HWND> {
         let wanted = kit::scope::<FolderHost, _>(hwnd, || kit::with::<FolderHost, _>(|h| h.form.tree.wanted()).unwrap_or_default());
         read_tree_rows(hwnd, era, wanted, OpenedBy::Person);
     }
+    show_wanted_search(hwnd);
     Some(hwnd)
 }
 
@@ -4075,8 +4223,9 @@ fn set_tree(hwnd: HWND, shown: bool) {
         return;
     };
     kit::set_program_icons::<FolderHost>(&icon, &icon);
+    // The tree takes a search's place: its title and icon go with it.
+    search_caption(hwnd);
     kit::update::<FolderHost>(|_| {});
-    let _ = hwnd;
 }
 
 trait SmallIcon {
@@ -4296,6 +4445,11 @@ impl Hosted for FolderHost {
             }
             Part::XpTask(_) => {}
             Part::DragOut => drag_out(hwnd),
+            Part::Companion(hit) => {
+                kit::update::<FolderHost>(|h| h.form.companion_activate(hit));
+                search_after(hwnd);
+            }
+            Part::CompanionAsked => search_after(hwnd),
         }
     }
     /// The place, the size and the arrangement are remembered; the reader stops.
@@ -4468,8 +4622,9 @@ impl Hosted for FolderHost {
                     }
                 });
                 if let Some(icon) = icon {
+                    let icon = kit::with::<FolderHost, _>(|h| h.form.search_results_shown().then(|| h.form.caption_icons().0)).flatten().unwrap_or(icon);
                     kit::set_program_icons::<FolderHost>(&icon, &icon);
-                    if let Some(title) = kit::with::<FolderHost, _>(|h| wide(&h.form.title)) {
+                    if let Some(title) = kit::with::<FolderHost, _>(|h| wide(h.form.shown_title())) {
                         // SAFETY: our own window and a null-terminated title.
                         unsafe { SetWindowTextW(hwnd, title.as_ptr()) };
                     }
@@ -4709,6 +4864,14 @@ fn properties_of(targets: Vec<Target>, by_keyboard: bool) {
 
 /// Carries out a command of the menus or the keys on the current window.
 fn run(hwnd: HWND, command: Command, by_keyboard: bool) {
+    // Back and Up leave a search's results first.
+    if matches!(command, Command::Back | Command::Up)
+        && kit::with::<FolderHost, _>(|h| h.form.search_results_shown()).unwrap_or(false)
+    {
+        kit::update::<FolderHost>(|h| h.form.leave_results());
+        search_caption(hwnd);
+        return;
+    }
     // The Recycle Bin's window: its own commands, through the shell only; nothing of a file is
     // opened, cut, copied, renamed or deleted by the folder windows' own file commands there.
     if kit::with::<FolderHost, _>(|h| h.shows == Shows::RecycleBin).unwrap_or(false) {
@@ -5637,11 +5800,9 @@ fn tool(hwnd: HWND, t: Tool) {
         }
         // The browser's own buttons (`core::web`); never on a folder window's toolbar.
         Tool::Stop | Tool::Refresh | Tool::Home => return,
-        // XP's Search: what XP's Start menu's Search opens, Bevel95's Quick Search (the bar's).
+        // XP's Search: the Search Companion opens or closes in this window.
         Tool::Search => {
-            if !bevel_winkit::on_top::bar_command(bevel_core::bar_menu::BarCommand::Find.code()) {
-                log("folders: Search: no bar of this copy runs");
-            }
+            toggle_search(hwnd);
             return;
         }
     };
@@ -6625,6 +6786,7 @@ unsafe fn hub_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> L
         }
         WM_TIMER if wparam == TREE_TIMER => {
             tree_tick();
+            search_ticks();
             patience();
             check_front();
             FRONT_CHECKS.with(|c| c.set(c.get().saturating_sub(1)));
@@ -6679,11 +6841,19 @@ static PENDING_OPEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Explorer window on a place (`EXPLORE` and the place), or a folder's own window.
 const EXPLORER: &str = "::explorer";
 const EXPLORE: &str = "::explore:";
+/// XP's Start > Search: My Computer with the Search Companion open.
+const SEARCH: &str = "::search";
 
 fn open_arg(arg: &str) {
     // The desktop's Properties of its files and folders (`file_props::ARG`): their window here.
     if let Some((keys, items)) = bevel_winkit::file_props::parse_arg(arg) {
         props::open(items, keys);
+        return;
+    }
+    if arg == SEARCH {
+        // Its window (new, or one already open) opens the sidebar: `show_wanted_search`.
+        SEARCH_WANTED.with(|w| w.set(true));
+        ask(Ask::Arg("::my-computer".to_string()));
         return;
     }
     // Whether it is a folder (and which, for Explorer's start) is read off this thread (`ask`).
@@ -7162,7 +7332,7 @@ fn tick_needed() -> bool {
     kit::windows::<FolderHost>().into_iter().any(|hwnd| {
         kit::scope::<FolderHost, _>(hwnd, || {
             kit::with::<FolderHost, _>(|h| {
-                h.form.slow_rename_waiting() || h.form.seven_tree_pending()
+                h.form.slow_rename_waiting() || h.form.seven_tree_pending() || h.form.search_needs_tick()
                     || (h.form.seven_pane_visible() && !h.reread.is_empty())
                     || (h.form.tree_shown && (h.form.tree.has_wanted() || !h.reread.is_empty() || h.settle.is_some()))
             })
@@ -7239,6 +7409,7 @@ fn main() {
         [] => EXPLORER.to_string(),
         [flag, place, ..] if flag == "--explore" => format!("{EXPLORE}{place}"),
         // "--properties <items>": the desktop's Properties (`file_props::arg_of`).
+        [flag, ..] if flag == "--search" => SEARCH.to_string(),
         [flag, items, ..] if flag == "--properties" && items.starts_with(bevel_winkit::file_props::ARG) => items.clone(),
         [one, ..] => one.clone(),
     };
