@@ -16,7 +16,7 @@ use crate::kit::{self, Effect, Form, Key, Mods, Press};
 use crate::programs::{self, Cursor, Folder, Item, Row, RowKind};
 use crate::scroll::ScrollBar;
 use crate::text::Fonts;
-use crate::theme::{Era, Theme, rgb};
+use crate::theme::{Era, Theme};
 use crate::tree::{self, TreeRow, TreeStyle, Zone};
 
 pub const TITLE: &str = "Remove Shortcuts/Folders";
@@ -275,7 +275,7 @@ impl kit::Form for RemoveWindow {
         fb.frame(TREE, c.shadow, c.highlight);
         fb.frame(TREE.inset(1, 1, 1, 1), c.dark_shadow, c.light);
         let (inside, w) = (Self::inside(), self.rows_width());
-        let mut rows = Framebuffer::new(w, inside.h, rgb(0xFFFFFF));
+        let mut rows = Framebuffer::new(w, inside.h, c.window);
         let style = TreeStyle::of(self.era);
         let (start_menu, folder) = (crate::icons::tree_start_menu(self.era), crate::icons::tree_group(self.era));
         let arrow = crate::icons::shortcut_arrow();

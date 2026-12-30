@@ -352,7 +352,7 @@ impl ReadWindow {
 
     fn paint_header(&self, fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts) {
         let h = self.header();
-        compose::paint_header_box(fb, h);
+        compose::paint_header_box(fb, &theme.colors, h);
         let e = &self.envelope;
         let rows = [
             ("From:", e.from.clone()),
@@ -365,8 +365,8 @@ impl ReadWindow {
             compose::paint_label(fb, fonts, h, y, label);
             // The value from x 66 (measured), clipped before the "e".
             let x = h.x + 61;
-            let mut clip = Framebuffer::new((h.right() - 40 - x).max(0), fonts.regular.height, 0xFFFF_FFFF);
-            fonts.regular.draw(&mut clip, 0, 0, value, theme.colors.text);
+            let mut clip = Framebuffer::new((h.right() - 40 - x).max(0), fonts.regular.height, theme.colors.window);
+            fonts.regular.draw(&mut clip, 0, 0, value, theme.colors.window_text);
             fb.blit(&clip, x, y);
         }
     }

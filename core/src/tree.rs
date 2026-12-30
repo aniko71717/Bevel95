@@ -134,7 +134,7 @@ fn setup_box(fb: &mut Framebuffer, c: &Colors, x: i32, y: i32, checked: bool, in
     fb.fill(Rect::new(x, y, 11, 11), c.shadow);
     fb.fill(Rect::new(x + 1, y + 1, 9, 9), inside);
     if checked {
-        dialog::art(fb, CHECK_ART, x + 2, y + 2, |b| (b == b'#').then_some(c.text));
+        dialog::art(fb, CHECK_ART, x + 2, y + 2, |b| (b == b'#').then_some(if inside == c.window { c.window_text } else { c.text }));
     }
 }
 
@@ -142,9 +142,14 @@ fn setup_box(fb: &mut Framebuffer, c: &Colors, x: i32, y: i32, checked: bool, in
 /// some of its programs ticked has its tick on gray: the shaded box of Windows Setup ("only
 /// part of the component will be installed"), measured in Windows 95's and 98's.
 pub fn paint_box(fb: &mut Framebuffer, c: &Colors, kind: BoxKind, x: i32, y: i32, tick: Tick) {
-    let (checked, inside) = (tick != Tick::Off, if tick == Tick::Mixed { c.face } else { rgb(0xFFFFFF) });
+    let (checked, inside) = (tick != Tick::Off, if tick == Tick::Mixed { c.face } else { c.window });
     match kind {
-        BoxKind::Flat => flat_box(fb, x, y, checked, c.text, inside),
+        BoxKind::Flat => {
+            flat_box(fb, x, y, checked, c.window_text, inside);
+            if tick == Tick::Mixed {
+                dialog::art(fb, CHECK_ART, x + 3, y + 3, |b| (b == b'#').then_some(c.text));
+            }
+        }
         BoxKind::Setup => setup_box(fb, c, x, y, checked, inside),
     }
 }
@@ -188,10 +193,10 @@ pub fn paint_row(
             }
             if let Some(open) = row.open {
                 fb.fill(Rect::new(x - 4, middle_y - 4, 9, 9), c.shadow);
-                fb.fill(Rect::new(x - 3, middle_y - 3, 7, 7), white);
-                fb.hline(x - 2, middle_y, 5, c.text);
+                fb.fill(Rect::new(x - 3, middle_y - 3, 7, 7), c.window);
+                fb.hline(x - 2, middle_y, 5, c.window_text);
                 if !open {
-                    fb.vline(x, middle_y - 2, 5, c.text);
+                    fb.vline(x, middle_y - 2, 5, c.window_text);
                 }
             }
         }

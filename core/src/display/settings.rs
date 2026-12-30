@@ -284,7 +284,7 @@ pub fn paint_drop(fb: &mut Framebuffer, theme: &Theme, font: &Font, era: Era, ho
     let c = &theme.colors;
     let frame = drop_frame(era);
     fb.fill(frame, c.window);
-    fb.frame(frame, c.text, c.text);
+    fb.frame(frame, c.window_text, c.window_text);
     for (i, &d) in MODES.iter().enumerate() {
         let row = Rect::new(frame.x + 1, frame.y + 1 + 13 * i as i32, frame.w - 2, 13);
         let ink = if i == hover {

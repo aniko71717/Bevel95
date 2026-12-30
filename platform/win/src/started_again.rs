@@ -10,10 +10,11 @@
 //! Silent as before: `--after` (the bar's own restart) and Bevel95's test modes.
 
 use std::ptr::null;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use bevel_core::started_again::{Answer, Unanswered, answer};
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GetLastError, HWND, WPARAM};
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GetLastError, HWND, SetLastError, WPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, IsWindow, PostMessageW, SMTO_ABORTIFHUNG, SMTO_NORMAL,
     SendMessageTimeoutW,
@@ -34,13 +35,25 @@ const HEARD: isize = 0x95;
 const PATIENCE: Duration = Duration::from_secs(8);
 const LOOK_AGAIN: Duration = Duration::from_millis(100);
 
+/// Set as the bar's window begins to go (`bar::on_destroy`, which may take seconds and lets other
+/// programs' messages in).
+pub static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// How long a bar that answered must stay: one told to close just before the question answers it and
+/// goes, with nothing shown.
+const STAYS: Duration = Duration::from_millis(1_500);
+
 /// The bar's side of `WM_STARTED_AGAIN`: the answer first, the window after it, so the asker never
 /// waits for a window to open.
 pub fn asked(bar: HWND, wparam: WPARAM) -> isize {
     match wparam {
+        // A bar that is closing is no answer: the asker waits for its place.
+        ASK if CLOSING.load(Ordering::SeqCst) => return 0,
         ASK => {
             // SAFETY: posting to our own window.
-            unsafe { PostMessageW(bar, WM_STARTED_AGAIN.id(), ACT, 0) };
+            if unsafe { PostMessageW(bar, WM_STARTED_AGAIN.id(), ACT, 0) } == 0 {
+                return 0;
+            }
         }
         ACT => act(bar),
         _ => return 0,
@@ -84,6 +97,8 @@ fn ask(bar: HWND, msg: u32, patience: Duration) -> Asked {
         let mut pid = 0;
         GetWindowThreadProcessId(bar, &mut pid);
         AllowSetForegroundWindow(pid);
+        // (that call may fail with "access denied", which must not be read as the bar's refusal)
+        SetLastError(0);
         let sent = SendMessageTimeoutW(bar, msg, ASK, 0, SMTO_NORMAL | SMTO_ABORTIFHUNG, patience.as_millis() as u32, &mut word);
         (sent != 0, GetLastError())
     };
@@ -106,7 +121,8 @@ fn same_copy(bar: HWND) -> Option<bool> {
     unsafe { GetWindowThreadProcessId(bar, &mut pid) };
     let theirs = bevel_winkit::on_top::process_path(pid)?;
     let ours = std::env::current_exe().ok()?;
-    Some(copy_folder(&theirs) == copy_folder(&ours.to_string_lossy()))
+    // (`same_file`: this start may have come through another spelling of the folder, a `subst` drive's)
+    Some(copy_folder(&theirs) == copy_folder(&ours.to_string_lossy()) || crate::install::same_file(theirs.as_ref(), &ours))
 }
 
 /// This start met a place another bar holds (`refused`: Windows' error when it is a bar with higher
@@ -141,6 +157,15 @@ pub fn meet(refused: Option<u32>, take: impl Fn() -> Option<usize>) -> Option<us
             let left = PATIENCE.saturating_sub(began.elapsed()).max(Duration::from_millis(500));
             match ask(window, WM_STARTED_AGAIN.id(), left) {
                 Asked::Heard => {
+                    let heard = Instant::now();
+                    // SAFETY: a query about any handle.
+                    while unsafe { IsWindow(window) } != 0 && heard.elapsed() < STAYS {
+                        std::thread::sleep(LOOK_AGAIN);
+                    }
+                    // SAFETY: as above.
+                    if unsafe { IsWindow(window) } == 0 {
+                        continue; // (it was already told to close: its place comes free)
+                    }
                     log("the running bar answered this start");
                     return None;
                 }
@@ -159,6 +184,11 @@ pub fn meet(refused: Option<u32>, take: impl Fn() -> Option<usize>) -> Option<us
     // The person's Yes: `--restore`'s own way (it asks the bar to close, ends one that hangs, never
     // one that copies files, and gives Windows' taskbar back), then any left without a window.
     crate::restore_command();
+    // (a bar that closed after all needs no more: its process may still finish a job of its own)
+    if let Some(place) = take() {
+        log("the bar that did not answer has ended; this one starts");
+        return Some(place);
+    }
     // SAFETY: as above.
     if unsafe { FindWindowW(class.as_ptr(), null()) }.is_null() {
         end_windowless();
@@ -171,7 +201,7 @@ pub fn meet(refused: Option<u32>, take: impl Fn() -> Option<usize>) -> Option<us
         }
         if began.elapsed() >= PATIENCE {
             log("the bar that did not answer still holds the place (it may be finishing a copy of files); this one exits");
-            crate::start_failure::failed(bevel_core::start_failure::Step::Place, None, false);
+            tell(Unanswered::StillThere);
             return None;
         }
         std::thread::sleep(LOOK_AGAIN);
@@ -200,9 +230,14 @@ fn end_windowless() {
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
+    // An install or removal is this same program file at work: nothing is ended while one runs, and
+    // none can begin meanwhile.
+    let Some(_busy) = crate::install::take_busy() else {
+        log("started again: an install or removal of Bevel95 is running; nothing was ended");
+        return;
+    };
     let Ok(ours) = std::env::current_exe() else { return };
-    let ours = ours.to_string_lossy().to_lowercase();
-    let name = ours.rsplit('\\').next().unwrap_or("").to_string();
+    let name = ours.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
     let me = std::process::id();
     let my_age = crate::tray_missing::running_ms(me).unwrap_or(0);
     let mut old = Vec::new();
@@ -220,7 +255,7 @@ fn end_windowless() {
             let pid = entry.th32ProcessID;
             if pid != me
                 && String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase() == name
-                && bevel_winkit::on_top::process_path(pid).is_some_and(|p| p.to_lowercase() == ours)
+                && bevel_winkit::on_top::process_path(pid).is_some_and(|p| crate::install::same_file(p.as_ref(), &ours))
                 && crate::tray_missing::running_ms(pid).is_some_and(|age| age > my_age)
             {
                 old.push(pid);
@@ -319,6 +354,7 @@ mod tests {
         let run = &bar[bar.find("pub fn run() -> u32 {").unwrap()..bar.find("fn wait_for_explorer_at_exit(").unwrap()];
         assert_eq!(run.matches("crate::started_again::meet(").count(), 1);
         assert!(bar.contains("WM_STARTED_AGAIN.id() => return crate::started_again::asked(bar, wparam),"));
+        assert!(bar.contains("fn on_destroy(bar: HWND) {\n    crate::started_again::CLOSING.store(true"), "a closing bar does not answer");
         assert!(bar.contains("BarCommand::Settings => properties_window::open_settings(),"));
         use bevel_core::bar_menu::BarCommand;
         assert!((0..5).any(|i| bevel_core::tray_icon::command_at(i) == Some(BarCommand::Settings)));

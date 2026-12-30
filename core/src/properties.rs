@@ -2385,9 +2385,15 @@ pub(crate) fn check_box(fb: &mut Framebuffer, c: &Colors, x: i32, y: i32, checke
     }
     fb.frame(Rect::new(x, y, 13, 13), c.shadow, c.highlight);
     fb.frame(Rect::new(x + 1, y + 1, 11, 11), c.dark_shadow, c.light);
-    fb.fill(Rect::new(x + 2, y + 2, 9, 9), if pressed || !enabled { c.face } else { rgb(0xFFFFFF) });
+    fb.fill(Rect::new(x + 2, y + 2, 9, 9), if pressed || !enabled { c.face } else { c.window });
     if checked {
-        let ink = if enabled { c.text } else { c.shadow };
+        let ink = if !enabled {
+            c.shadow
+        } else if pressed {
+            c.text
+        } else {
+            c.window_text
+        };
         dialog::art(fb, CHECK_ART, x + 3, y + 3, |b| (b == b'#').then_some(ink));
     }
 }
@@ -2561,6 +2567,7 @@ pub fn paint(fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts, p: &Properties,
             b'l' => Some(c.light),
             _ => None,
         });
+        dialog::option_inside(fb, c, x, y + 2, on, !held(part));
         let label = label_of(era, part).unwrap_or_default();
         let (tx, ty) = (x + 17 + dialog::label_dx(c), y + 2);
         if p.enabled(part) {
@@ -2812,7 +2819,7 @@ pub fn paint_open_list(fb: &mut Framebuffer, theme: &Theme, font: &Font, frame: 
     }
     crate::kit_letters::cover(fb, frame, false);
     fb.fill(frame, c.window);
-    fb.frame(frame, c.text, c.text);
+    fb.frame(frame, c.window_text, c.window_text);
     for (i, label) in choices.iter().enumerate() {
         let row = Rect::new(frame.x + 1, frame.y + 1 + DROP_ROW_H * i as i32, frame.w - 2, DROP_ROW_H);
         let color = if i == hover {

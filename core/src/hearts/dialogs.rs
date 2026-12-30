@@ -269,6 +269,7 @@ impl Form for HeartsDialog {
                 fb.fill(Rect::new(rx + 4, ry + 5, 4, 2), dot);
                 fb.fill(Rect::new(rx + 5, ry + 4, 2, 4), dot);
             }
+            crate::dialog::option_inside(fb, c, rx, ry, on, enabled && self.pressed != Some(Part::Radio(i)));
             let tx = crate::dialog::luna_label_x(c, r.x, true, r.x + 17);
             let ty = r.y + (r.h - font.height) / 2;
             if enabled {
@@ -291,9 +292,9 @@ impl Form for HeartsDialog {
             let inside = crate::dialog::well(fb, f, c);
             let tx = inside.x + 2;
             let ty = inside.y + (inside.h - font.height) / 2;
-            font.draw(fb, tx, ty, &self.fields[i], c.text);
+            font.draw(fb, tx, ty, &self.fields[i], c.window_text);
             if self.focus == Part::Field(i) && self.active {
-                fb.vline(tx + font.measure(&self.fields[i]), ty, font.height, c.text);
+                fb.vline(tx + font.measure(&self.fields[i]), ty, font.height, c.window_text);
             }
         }
         let default = self.default_button();

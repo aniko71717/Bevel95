@@ -49,6 +49,8 @@ pub enum Unanswered {
     HigherRights,
     /// The bar belongs to another copy of Bevel95 (another folder).
     OtherCopy,
+    /// After the person's Yes the old one still holds the place: it copies files, or an install runs.
+    StillThere,
 }
 
 impl Unanswered {
@@ -73,6 +75,13 @@ impl Unanswered {
                 " is already running from a different folder.\n\nTo use this copy, exit the other one first (right-click its taskbar, ",
                 crate::product_name!(),
                 ", Exit), then start this one again."
+            ),
+            Unanswered::StillThere => concat!(
+                "The old ",
+                crate::product_name!(),
+                " has not ended yet. It may still be copying or moving files, so it was left to finish.\n\nWait until it is done, then start ",
+                crate::product_name!(),
+                " again. Windows' own taskbar can be used until then."
             ),
         }
     }
@@ -124,7 +133,7 @@ mod tests {
 
     #[test]
     fn only_a_stuck_bar_is_asked_about() {
-        for why in [Unanswered::Stuck, Unanswered::HigherRights, Unanswered::OtherCopy] {
+        for why in [Unanswered::Stuck, Unanswered::HigherRights, Unanswered::OtherCopy, Unanswered::StillThere] {
             assert!(why.words().contains(crate::about::NAME));
             assert_eq!(why.is_question(), why == Unanswered::Stuck);
             assert_eq!(why.words().contains("Do you want"), why.is_question());

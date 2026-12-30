@@ -181,6 +181,7 @@ impl Painter<'_> {
             self.fb.fill(Rect::new(r.x + 6, y + 4, 2, 4), dot);
             self.fb.fill(Rect::new(r.x + 5, y + 5, 4, 2), dot);
         }
+        dialog::option_inside(self.fb, c, r.x + 1, r.y + (r.h - 13) / 2, on, enabled && !held);
     }
 
     fn buttons(&mut self) {

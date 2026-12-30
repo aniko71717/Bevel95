@@ -31,7 +31,7 @@ use crate::icons::ClassicIcon;
 use crate::kit::{self, Effect, Form, Key, Mods, Press};
 use crate::scroll::ScrollBar;
 use crate::text::{Font, Fonts};
-use crate::theme::{Era, Theme, rgb};
+use crate::theme::{Era, Theme};
 use crate::window::{self, TitleButton};
 
 pub const TITLE: &str = "Add/Remove Programs";
@@ -529,8 +529,7 @@ impl AddRemove2000 {
             _ => None,
         };
         paint_frame(fb, theme, fonts, &TITLE_PICTURE.icon(), self.active, title_held);
-        let white = rgb(0xFFFFFF);
-        fb.fill(self.content(), white);
+        fb.fill(self.content(), theme.colors.window);
         self.paint_places(fb, theme, fonts.regular);
         match self.page {
             Page::ChangeRemove => self.paint_change_remove(fb, theme, fonts),
@@ -565,9 +564,9 @@ impl AddRemove2000 {
         let content = self.content();
         let b = self.sort_box();
         let text_y = b.y + 3;
-        font.draw(fb, content.x + MARGIN, text_y + 1, HEADER, c.text);
+        font.draw(fb, content.x + MARGIN, text_y + 1, HEADER, c.window_text);
         let label = "&Sort by:";
-        font.draw_label(fb, (b.x - font.measure_label(label), text_y), label, i32::MAX, c.text, true);
+        font.draw_label(fb, (b.x - font.measure_label(label), text_y), label, i32::MAX, c.window_text, true);
         // The box: a sunken well, the choice, the button.
         let inside = crate::dialog::well(fb, b, c);
         let sort_focused = self.focus == Part::SortBox && self.sort_open.is_none();
@@ -577,18 +576,18 @@ impl AddRemove2000 {
             fb.fill(Rect::new(cell.x, cell.y, font.measure(choice) + 3, cell.h), c.menu_highlight);
             font.draw(fb, cell.x + 2, text_y, choice, c.menu_highlight_text);
         } else {
-            font.draw(fb, cell.x + 2, text_y, choice, c.text);
+            font.draw(fb, cell.x + 2, text_y, choice, c.window_text);
         }
         sort_button(fb, c, Rect::new(inside.right() - 16, inside.y, 16, inside.h), self.pressed == Some(Part::SortBox));
         // The list.
         let list = self.list();
         fb.frame(list, c.face, c.face);
         let area = self.rows_area();
-        let mut pane = Framebuffer::new(area.w, area.h, rgb(0xFFFFFF));
+        let mut pane = Framebuffer::new(area.w, area.h, c.window);
         if self.read && self.rows.is_empty() {
             // The list's message box has a face-colored line of its own (LISTBOX.HTC's feedback).
             pane.frame(Rect::new(0, 0, area.w, area.h), c.face, c.face);
-            font.draw(&mut pane, 1, 1, EMPTY, c.text);
+            font.draw(&mut pane, 1, 1, EMPTY, c.window_text);
         }
         let list_has_keys = self.focus == Part::List;
         let mut y = -self.scroll;
@@ -624,8 +623,8 @@ impl AddRemove2000 {
         }
         if let Some(hot) = self.sort_open {
             let l = self.sort_list();
-            fb.fill(l, rgb(0xFFFFFF));
-            fb.frame(l, c.text, c.text);
+            fb.fill(l, c.window);
+            fb.frame(l, c.window_text, c.window_text);
             for (i, choice) in SORT_CHOICES.iter().enumerate() {
                 let r = Rect::new(l.x + 1, l.y + 1 + i as i32 * SORT_ROW, l.w - 2, SORT_ROW);
                 if i == hot {
@@ -633,7 +632,7 @@ impl AddRemove2000 {
                     font.draw(fb, r.x + 2, r.y, choice, c.menu_highlight_text);
                     focus_xor(fb, r, (r.x, r.y));
                 } else {
-                    font.draw(fb, r.x + 2, r.y, choice, c.text);
+                    font.draw(fb, r.x + 2, r.y, choice, c.window_text);
                 }
             }
         }
@@ -648,7 +647,7 @@ impl AddRemove2000 {
             pane.fill(Rect::new(0, y, w, BAND_H), fill);
             if keys { c.menu_highlight_text } else { c.text }
         } else {
-            c.text
+            c.window_text
         };
         let picture = row.picture.clone().unwrap_or_else(|| PROGRAM_PICTURE.icon());
         let picture = crate::icon_style::shown(theme, &picture).map_or(picture, |p| (*p).clone());
@@ -691,17 +690,17 @@ impl AddRemove2000 {
         let c = &theme.colors;
         let content = self.content();
         let x = content.x + MARGIN;
-        font.draw(fb, x, content.y + 13, CD_HEADER, c.text);
+        font.draw(fb, x, content.y + 13, CD_HEADER, c.window_text);
         crate::colors16::draw_picture(fb, theme, &PLACE_PICTURES[0].icon(), x, content.y + 31);
         let [(cd, cd_r, cd_label), (up, up_r, up_label)] = self.add_buttons();
         let text_w = cd_r.x - (x + 48) - 8;
         for (k, line) in crate::dialog::wrap(font, CD_TEXT, text_w).iter().enumerate() {
-            font.draw(fb, x + 48, content.y + 40 + k as i32 * font.height, line, c.text);
+            font.draw(fb, x + 48, content.y + 40 + k as i32 * font.height, line, c.window_text);
         }
-        font.draw(fb, x, content.y + 79, UPDATE_HEADER, c.text);
+        font.draw(fb, x, content.y + 79, UPDATE_HEADER, c.window_text);
         crate::colors16::draw_picture(fb, theme, &UPDATE_PICTURE.icon(), x, content.y + 97);
         for (k, line) in crate::dialog::wrap(font, UPDATE_TEXT, text_w).iter().enumerate() {
-            font.draw(fb, x + 48, content.y + 100 + k as i32 * font.height, line, c.text);
+            font.draw(fb, x + 48, content.y + 100 + k as i32 * font.height, line, c.window_text);
         }
         html_button(fb, theme, font, cd_r, cd_label, self.pressed == Some(cd), self.focus == cd, true);
         html_button(fb, theme, font, up_r, up_label, self.pressed == Some(up), self.focus == up, true);
@@ -711,8 +710,9 @@ impl AddRemove2000 {
 /// The Places buttons' text wraps in this width.
 const PLACE_TEXT_W: i32 = 79;
 
-fn white_of(_theme: &Theme) -> u32 {
-    rgb(0xFFFFFF)
+/// The Places' words: white on the band, which is the 3D objects' shadow; the pair's light one.
+fn white_of(theme: &Theme) -> u32 {
+    theme.colors.highlight
 }
 
 /// 2000's window frame: the sizing frame, the caption with the applet's picture, and Minimize,

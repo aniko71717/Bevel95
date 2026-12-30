@@ -7207,6 +7207,7 @@ fn restart(bar: HWND) {
 }
 
 fn on_destroy(bar: HWND) {
+    crate::started_again::CLOSING.store(true, std::sync::atomic::Ordering::SeqCst);
     // The buttons' order (as dragged) for the bar that starts next (a restart, an update).
     save_task_order();
     // The Monitor Lines go first, for good: nothing of them outlives the bar's window (a file job

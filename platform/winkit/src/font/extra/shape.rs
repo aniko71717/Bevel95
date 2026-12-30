@@ -337,6 +337,21 @@ mod tests {
         println!("{tried} words compared");
     }
 
+    /// How long 2,000 different words take (`--release`, on request).
+    #[test]
+    #[ignore = "a measurement; run it on request"]
+    fn how_long_shaping_takes() {
+        let mut state = make_state().expect("a memory picture");
+        let want = Want { language: Language::En, face: "Tahoma", em: 12, height: 14, ascent: 11, bold: false, smoothing: Smoothing::None };
+        let began = std::time::Instant::now();
+        for k in 0..2_000u32 {
+            let word: String = [k % 18, k / 18 % 18, k / 324, 3, 7].iter().map(|d| char::from_u32(0x0628 + d).unwrap()).collect();
+            let whole = state.draw_word("Tahoma", 12, false, NONANTIALIASED_QUALITY, &word).unwrap();
+            assert!(!cut(&whole, &want, &word, 0).is_empty());
+        }
+        println!("2,000 words: {:?}", began.elapsed());
+    }
+
     /// Where the letters of a mixed line stand is Windows' own order in a left-to-right line, as in
     /// File Explorer on a Windows of any other language: every letter in our order stands at or right
     /// of the one before it in Windows' analysis of the whole line.

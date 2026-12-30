@@ -830,7 +830,7 @@ fn paint_time_zone(fb: &mut Framebuffer, c: &Colors, font: &Font, d: &DateTime) 
         item_focus(fb, item.inset(-1, -1, -1, -1), d.screen, white ^ c.menu_highlight | rgb(0));
     } else {
         let clip = Rect::new(inside.x, inside.y, timezone::COMBO_DROP.x - inside.x, inside.h);
-        draw_clipped(fb, font, (item.x, item.y), label, c.text, clip);
+        draw_clipped(fb, font, (item.x, item.y), label, c.window_text, clip);
     }
     dialog::drop_down(fb, timezone::COMBO_DROP, c, d.pressed == Some(Part::ZoneDrop));
 
@@ -871,13 +871,13 @@ fn paint_date_time(fb: &mut Framebuffer, c: &Colors, font: &Font, d: &DateTime) 
         draw_clipped(fb, font, (MONTH_ITEM.x, MONTH_ITEM.y), month, c.menu_highlight_text, MONTH_ITEM);
         item_focus(fb, MONTH_ITEM.inset(-1, -1, -1, -1), d.screen, white ^ c.menu_highlight | rgb(0));
     } else {
-        draw_clipped(fb, font, (MONTH_ITEM.x, MONTH_ITEM.y), month, c.text, item_clip);
+        draw_clipped(fb, font, (MONTH_ITEM.x, MONTH_ITEM.y), month, c.window_text, item_clip);
     }
     dialog::drop_down(fb, MONTH_DROP, c, d.pressed == Some(Part::MonthDrop));
 
     // The year, with its arrows.
     let inside = dialog::well(fb, YEAR, c);
-    font.draw(fb, inside.x + e.year_text_x, inside.y + 1, &m.year.to_string(), c.text);
+    font.draw(fb, inside.x + e.year_text_x, inside.y + 1, &m.year.to_string(), c.window_text);
     spin_button(fb, c, YEAR_UP, true, d.pressed == Some(Part::YearUp));
     spin_button(fb, c, YEAR_DOWN, false, d.pressed == Some(Part::YearDown));
 
@@ -897,7 +897,7 @@ fn paint_date_time(fb: &mut Framebuffer, c: &Colors, font: &Font, d: &DateTime) 
         let tw = font.measure(&text);
         let x = left + (w - tw) / 2;
         let y = top + 3;
-        let mut ink = c.text;
+        let mut ink = c.window_text;
         if day == m.day {
             // As wide as a two-digit day, ending where this day's digits end.
             let box_left = left + (w - 2 * digit_w) / 2;
@@ -968,13 +968,13 @@ fn paint_time(fb: &mut Framebuffer, c: &Colors, font: &Font, inside: Rect, d: &D
             fb.fill(Rect::new(x, y, w, font.height), c.menu_highlight);
             c.menu_highlight_text
         } else {
-            c.text
+            c.window_text
         };
         font.draw(fb, x, y, &text, ink);
     }
     let colon_x = font.glyph(':').ink_x;
-    font.draw(fb, slots[0].right() + 2 - colon_x, y, ":", c.text);
-    font.draw(fb, slots[1].right() + 2 - colon_x, y, ":", c.text);
+    font.draw(fb, slots[0].right() + 2 - colon_x, y, ":", c.window_text);
+    font.draw(fb, slots[1].right() + 2 - colon_x, y, ":", c.window_text);
     let am_pm = if m.hour < 12 { "AM" } else { "PM" };
     if highlighted(3) {
         let r = Rect::new(slots[2].right(), y, inside.right() - 1 - slots[2].right(), font.height);
@@ -982,7 +982,7 @@ fn paint_time(fb: &mut Framebuffer, c: &Colors, font: &Font, inside: Rect, d: &D
         font.draw(fb, slots[3].x, y, am_pm, c.menu_highlight_text);
         invert_dots(fb, r, d.screen);
     } else {
-        font.draw(fb, slots[3].x, y, am_pm, c.text);
+        font.draw(fb, slots[3].x, y, am_pm, c.window_text);
     }
     if let Some(i @ 0..=2) = chosen
         && d.caret
@@ -1036,11 +1036,11 @@ fn month_item_rect(month: u32) -> Rect {
 fn paint_month_list(fb: &mut Framebuffer, c: &Colors, font: &Font, chosen: u32) {
     let r = Rect::new(MONTH.x, MONTH.bottom(), MONTH.w, 12 * 13 + 2);
     crate::kit_letters::cover(fb, r, false);
-    fb.frame(r, c.text, c.text);
-    fb.fill(r.inset(1, 1, 1, 1), rgb(0xFFFFFF));
+    fb.frame(r, c.window_text, c.window_text);
+    fb.fill(r.inset(1, 1, 1, 1), c.window);
     for month in 1..=12 {
         let row = month_item_rect(month);
-        let mut ink = c.text;
+        let mut ink = c.window_text;
         if month == chosen {
             fb.fill(row, c.menu_highlight);
             ink = c.menu_highlight_text;

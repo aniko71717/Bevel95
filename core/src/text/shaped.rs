@@ -23,9 +23,14 @@ pub const WORD: usize = 64;
 /// whole, and a window's title may be of any length.
 pub const LINE: usize = 1_000;
 
-/// The words one program keeps shaped (every face counted apart); when full the least recently used
-/// quarter is let go. A word is a few hundred bytes to about 3 KB.
-pub const WORDS: usize = 2_048;
+/// The words one program keeps shaped (every face counted apart): room for a folder of ten thousand
+/// names, which is measured whole each time its list changes. When full the least recently used
+/// quarter is let go.
+pub const WORDS: usize = 16_384;
+
+/// The same limit in bytes: a word is a few hundred bytes to about 3 KB, a long run of Thai in
+/// enlarged ClearType letters 100 KB.
+pub const BYTES: usize = 32 << 20;
 
 /// Letters (and their marks) that are shaped with their neighbours. Not the digits of these scripts
 /// that stand alone in a line (Arabic's), nor Arabic's comma and percent sign: `extra::fetchable`.
@@ -92,6 +97,35 @@ type Kept = (Option<Arc<Word>>, u64);
 struct Store {
     words: HashMap<(u64, String), Kept>,
     tick: u64,
+    /// What `words` holds (`size`).
+    bytes: usize,
+}
+
+/// About how many bytes a kept word takes.
+fn size(key: &(u64, String), word: &Option<Arc<Word>>) -> usize {
+    let glyphs = word.iter().flat_map(|w| w.iter()).map(|(_, e)| 160 + e.glyph.ink.len() + e.levels.len() + e.gray.len());
+    128 + key.1.len() + glyphs.sum::<usize>()
+}
+
+impl Store {
+    fn keep(&mut self, key: (u64, String), word: Option<Arc<Word>>) {
+        let new = size(&key, &word);
+        while !self.words.is_empty() && (self.words.len() >= WORDS || self.bytes + new > BYTES) {
+            let mut used: Vec<u64> = self.words.values().map(|&(_, u)| u).collect();
+            let quarter = used.len() / 4;
+            let (_, &mut line, _) = used.select_nth_unstable(quarter);
+            self.words.retain(|_, &mut (_, u)| u > line);
+            self.bytes = self.words.iter().map(|(k, (w, _))| size(k, w)).sum();
+        }
+        self.tick += 1;
+        let tick = self.tick;
+        // (two threads may have shaped the same word)
+        if let Some((old, _)) = self.words.get(&key) {
+            self.bytes -= size(&key, old);
+        }
+        self.bytes += new;
+        self.words.insert(key, (word, tick));
+    }
 }
 
 /// Per source, as `extra`'s store of characters.
@@ -127,17 +161,31 @@ impl Font {
             // Every character stands in one cluster, or the word is refused.
             (out.iter().map(|(n, _)| n).sum::<usize>() == word.chars().count()).then(|| Arc::new(out))
         });
-        let mut stores = STORES.lock().ok()?;
-        let store = stores.entry(id).or_default();
-        if store.words.len() >= WORDS {
-            let mut used: Vec<u64> = store.words.values().map(|&(_, u)| u).collect();
-            let (_, &mut line, _) = used.select_nth_unstable(WORDS / 4);
-            store.words.retain(|_, &mut (_, u)| u > line);
-        }
-        store.tick += 1;
-        let tick = store.tick;
-        store.words.insert(key, (made.clone(), tick));
+        STORES.lock().ok()?.entry(id).or_default().keep(key, made.clone());
         made
+    }
+
+    /// How many characters of `text` fit in `width` when it must be broken inside a word: whole
+    /// clusters, so no mark is parted from its letter, at least one. `None`: nothing in `text` is
+    /// shaped, and any character may end the line.
+    pub fn fitting(&self, text: &str, width: i32) -> Option<usize> {
+        if !any(text) {
+            return None;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let (mut w, mut ends) = (0, Vec::new());
+        for u in self.units(text) {
+            w += self.width_of(&u.pick);
+            if w > width && !ends.is_empty() {
+                break;
+            }
+            ends.push(u.at + u.chars);
+        }
+        // (a word cut short is shaped again: its last letter may be wider)
+        while ends.len() > 1 && self.measure(&chars[..ends[ends.len() - 1]].iter().collect::<String>()) > width {
+            ends.pop();
+        }
+        ends.pop()
     }
 
     /// The parts of `text` in the text's own order (`text` has a shaped letter: `any`).
@@ -326,6 +374,24 @@ mod tests {
         });
     }
 
+    /// A name without spaces too long for its line breaks between clusters, and a long one costs a few
+    /// shapings a line, not one a letter.
+    #[test]
+    fn a_long_name_breaks_between_clusters() {
+        with_columns(|| {
+            let f = ms_sans_serif();
+            let name = "กำลังที่นี่".repeat(12);
+            assert_eq!(f.fitting("Program Files", 20), None);
+            let label = crate::win31::desktop::label_lines(f, &name).0.into_iter().map(|l| l.0).collect();
+            for lines in [crate::dialog::wrap(f, &name, 41), label] {
+                assert_eq!(lines.concat(), name);
+                assert!(lines.len() > 1 && lines.iter().all(|l| !l.starts_with(mark)), "{lines:?}");
+            }
+            assert!(crate::dialog::wrap(f, &name, 41).iter().all(|l| f.measure(l) <= 41));
+            assert_eq!(f.fitting("กี", 1), Some(2), "always one cluster");
+        });
+    }
+
     #[test]
     fn without_a_font_every_letter_is_a_question_mark_as_before() {
         let f = ms_sans_serif();
@@ -384,10 +450,19 @@ mod tests {
         assert!(src.0.load(std::sync::atomic::Ordering::SeqCst) <= LINE.div_ceil(WORD) + 1);
         with_columns(|| {
             for k in 0..WORDS as u32 + 500 {
-                let word: String = [k % 26, k / 26 % 26, k / 676].iter().map(|&d| char::from_u32(0x0628 + d % 18).unwrap()).collect();
-                ms_sans_serif().measure(&format!("{word}{}", "ل".repeat((k % 40) as usize)));
+                let word: String = [k % 18, k / 18 % 18, k / 324 % 18, k / 5832].iter().map(|&d| char::from_u32(0x0628 + d).unwrap()).collect();
+                ms_sans_serif().measure(&word);
             }
         });
-        assert!(STORES.lock().unwrap().values().all(|s| s.words.len() <= WORDS));
+        let stores = STORES.lock().unwrap();
+        assert!(stores.values().all(|s| s.words.len() <= WORDS && s.bytes <= BYTES));
+        assert!(stores.values().all(|s| s.bytes == s.words.iter().map(|(k, (w, _))| size(k, w)).sum::<usize>()));
+        // Large pictures reach the limit in bytes first.
+        let big = Arc::new(vec![(1, Arc::new(Extra { glyph: Glyph { ch: 'ا', advance: 1, ink_x: 0, ink_w: 1, ink: vec![true; 100_000] }, levels: Vec::new(), gray: Vec::new() }))]);
+        let mut store = Store::default();
+        for k in 0..1_000 {
+            store.keep((k, String::new()), Some(big.clone()));
+            assert!(store.bytes <= BYTES && store.words.contains_key(&(k, String::new())));
+        }
     }
 }

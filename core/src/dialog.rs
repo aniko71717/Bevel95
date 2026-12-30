@@ -661,6 +661,27 @@ pub(crate) fn well(fb: &mut Framebuffer, r: Rect, c: &Colors) -> Rect {
     inside
 }
 
+/// An option button's inside in a colour scheme of the person's: Window, its dot Window Text, as a
+/// check box's (the art's own letters take the 3D objects' colours, which in every look's own colours
+/// are the same white and black). Drawn after the art at (`x`, `y`); `live`: neither held nor grayed.
+pub(crate) fn option_inside(fb: &mut Framebuffer, c: &Colors, x: i32, y: i32, on: bool, live: bool) {
+    if c.captions.is_none() || !live {
+        return;
+    }
+    let row_end = |row: &[u8], dx: usize| row[dx + 1..].iter().any(|&b| b == b'l' || b == b'#');
+    for (dy, row) in OPTION_OFF.iter().enumerate().take(10) {
+        for (dx, &b) in row.as_bytes().iter().enumerate() {
+            if b == b'W' && row_end(row.as_bytes(), dx) {
+                fb.set(x + dx as i32, y + dy as i32, c.window);
+            }
+        }
+    }
+    if on {
+        fb.fill(Rect::new(x + 4, y + 5, 4, 2), c.window_text);
+        fb.fill(Rect::new(x + 5, y + 4, 2, 4), c.window_text);
+    }
+}
+
 /// The drop-down button at the right end of a field: a window-style bevel and a 7×4 arrow.
 pub(crate) fn drop_down(fb: &mut Framebuffer, r: Rect, c: &Colors, pressed: bool) {
     if c.luna {
@@ -700,6 +721,18 @@ pub fn wrap(font: &Font, text: &str, width: i32) -> Vec<String> {
         }
         if !line.is_empty() {
             lines.push(std::mem::take(&mut line));
+        }
+        // (a word of joined or stacked letters: between its clusters)
+        let mut word = word;
+        while let Some(n) = font.fitting(word, width)
+            && let Some((at, _)) = word.char_indices().nth(n)
+        {
+            lines.push(word[..at].to_string());
+            word = &word[at..];
+        }
+        if crate::text::shaped::any(word) {
+            line = word.to_string();
+            continue;
         }
         for ch in word.chars() {
             let mut next = line.clone();
@@ -848,6 +881,7 @@ pub fn paint_dialog(fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts, dialog: 
                     b'l' => Some(c.light),
                     _ => None,
                 });
+                option_inside(fb, c, r.x, r.y + 2, on, true);
                 let (tx, ty) = (luna_label_x(c, r.x, true, r.x + 17), r.y + 2);
                 font.draw_label(fb, (tx, ty), label, i32::MAX, c.text, keys);
                 if dialog.focus == Part::Option(i) && dialog.show_keys {
@@ -885,7 +919,7 @@ pub fn paint_dialog(fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts, dialog: 
                     fb.fill(item, c.menu_highlight);
                     c.menu_highlight_text
                 } else {
-                    c.text
+                    c.window_text
                 };
                 font.draw(fb, item.x + 1, item.y + 1, tr(choices[dialog.choice].1), color);
                 if focused && keys {
@@ -910,15 +944,15 @@ pub fn paint_dialog(fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts, dialog: 
                 && let Some(list) = list_rect(layout, dialog)
             {
                 // PROVISIONAL: no screenshot shows the list open.
-                fb.fill(list, rgb(0xFFFFFF));
-                fb.frame(list, c.text, c.text);
+                fb.fill(list, c.window);
+                fb.frame(list, c.window_text, c.window_text);
                 for (i, &(_, label, _)) in choices.iter().enumerate() {
                     let row = Rect::new(list.x + 1, list.y + 1 + LIST_ITEM_H * i as i32, list.w - 2, LIST_ITEM_H);
                     let color = if i == dialog.list_hover {
                         fb.fill(row, c.menu_highlight);
                         c.menu_highlight_text
                     } else {
-                        c.text
+                        c.window_text
                     };
                     font.draw(fb, row.x + 2, row.y, tr(label), color);
                 }

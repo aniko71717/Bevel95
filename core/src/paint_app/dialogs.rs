@@ -269,6 +269,7 @@ impl Form for PaintDialog {
                 fb.fill(Rect::new(x + 4, y + 5, 4, 2), dot);
                 fb.fill(Rect::new(x + 5, y + 4, 2, 4), dot);
             }
+            crate::dialog::option_inside(fb, col, x, y, on, enabled && self.pressed != Some(Part::Radio(i)));
             let tx = crate::dialog::luna_label_x(col, r.x, true, r.x + 17);
             label(fb, tx, r.y + (r.h - font.height) / 2, ctl.label, enabled);
             if self.focus == Part::Radio(i) && self.active {
@@ -297,11 +298,11 @@ impl Form for PaintDialog {
                     let f = rect_of(field);
                     fb.frame(f, col.shadow, col.highlight);
                     fb.frame(f.inset(1, 1, 1, 1), col.dark_shadow, col.light);
-                    fb.fill(f.inset(2, 2, 2, 2), 0xFFFF_FFFF);
+                    fb.fill(f.inset(2, 2, 2, 2), col.window);
                     let tx = f.x + 4;
-                    font.draw(fb, tx, f.y + 3, &self.fields[k], col.text);
+                    font.draw(fb, tx, f.y + 3, &self.fields[k], col.window_text);
                     if self.focus == Part::Field(k) && self.active {
-                        fb.vline(tx + font.measure(&self.fields[k]), f.y + 3, font.height, col.text);
+                        fb.vline(tx + font.measure(&self.fields[k]), f.y + 3, font.height, col.window_text);
                     }
                 }
                 let t = px(13, 124, 126, 10);

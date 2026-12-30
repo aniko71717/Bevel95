@@ -221,12 +221,12 @@ pub fn paint(fb: &mut Framebuffer, theme: &Theme, font: &Font, v: &VolumeControl
     let b = MUTE_BOX;
     fb.frame(b, c.shadow, c.highlight);
     fb.frame(b.inset(1, 1, 1, 1), c.dark_shadow, c.light);
-    fb.fill(b.inset(2, 2, 2, 2), if v.mute_pressed { c.face } else { c.highlight });
+    fb.fill(b.inset(2, 2, 2, 2), if v.mute_pressed { c.face } else { c.window });
     if v.muted {
         for (y, row) in CHECK_ART.iter().enumerate() {
             for (x, px) in row.bytes().enumerate() {
                 if px == b'#' {
-                    fb.set(b.x + 3 + x as i32, b.y + 3 + y as i32, c.text);
+                    fb.set(b.x + 3 + x as i32, b.y + 3 + y as i32, if v.mute_pressed { c.text } else { c.window_text });
                 }
             }
         }

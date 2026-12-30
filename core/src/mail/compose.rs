@@ -43,7 +43,6 @@ const LABEL_W: i32 = 55;
 /// The status bar: its parts 18 high.
 const STATUS_PART_H: i32 = 18;
 const WHITE: u32 = 0xFFFF_FFFF;
-const BLACK: u32 = 0xFF00_0000;
 const GREY_BOX: u32 = 0xFFC0_C0C0;
 
 /// A button of the small toolbar (New Message and read windows).
@@ -167,10 +166,11 @@ pub const COMPOSE_SLOTS: [Slot; 15] = [
     Slot::Tool(SmallTool::Encrypt),
 ];
 
-/// The header box's black line and the labels' column; the "e" at its right.
-pub fn paint_header_box(fb: &mut Framebuffer, header: Rect) {
-    fb.fill(header, WHITE);
-    fb.frame(header, BLACK, BLACK);
+/// The header box's line and the labels' column; the "e" at its right.
+pub fn paint_header_box(fb: &mut Framebuffer, c: &crate::theme::Colors, header: Rect) {
+    fb.fill(header, c.window);
+    fb.frame(header, c.window_text, c.window_text);
+    // (a dark grey column with white labels, in every scheme: the box's own drawing)
     fb.fill(Rect::new(header.x + 1, header.y + 1, LABEL_W, header.h - 2), 0xFF80_8080);
     super::art::header_logo(fb, header.right() - 35, header.y + 3);
 }
@@ -737,7 +737,7 @@ impl ComposeWindow {
     fn paint_fields(&self, fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts) {
         let c = &theme.colors;
         let h = self.header();
-        paint_header_box(fb, h);
+        paint_header_box(fb, c, h);
         for (k, &f) in Field::HEADER.iter().enumerate() {
             let b = self.field_box(f);
             let ty = b.y + 1;

@@ -149,7 +149,11 @@ impl Form for TopicsFound {
             let r = self.rect(Part::Row(i)).unwrap();
             let selected = i == self.selected;
             let active = self.focus == Part::List && self.active;
-            let ink = if selected && active { c.flash_text } else { c.text };
+            let ink = match (selected, active) {
+                (true, true) => c.flash_text,
+                (true, false) => c.text,
+                _ => c.window_text,
+            };
             if selected {
                 fb.fill(r, if active { c.flash_face } else { c.face });
             }

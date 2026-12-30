@@ -3302,13 +3302,15 @@ fn wrap(font: &Font, text: &str, break_words: bool) -> Vec<(String, bool)> {
                 line.clear();
                 break;
             }
-            let stops = crate::text::extra::stops(&line);
             let chars: Vec<char> = line.chars().collect();
-            let mut s = stops.len() - 1;
-            while s > 1 && font.measure(&chars[..stops[s]].iter().collect::<String>()) > WRAP_W {
-                s -= 1;
-            }
-            let k = stops[s.max(1)];
+            let k = font.fitting(&line, WRAP_W).unwrap_or_else(|| {
+                let stops = crate::text::extra::stops(&line);
+                let mut s = stops.len() - 1;
+                while s > 1 && font.measure(&chars[..stops[s]].iter().collect::<String>()) > WRAP_W {
+                    s -= 1;
+                }
+                stops[s.max(1)]
+            });
             lines.push((chars[..k].iter().collect(), after_space));
             line = chars[k..].iter().collect();
             after_space = false;

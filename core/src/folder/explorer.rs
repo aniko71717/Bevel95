@@ -497,6 +497,7 @@ pub fn paint(fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts, era: Era, ch: &
         let name = format!("{}_{state}", b.tool.word());
         let picture = if ch.browser { crate::web::art::picture(era, &name) } else { explorer_art::picture(era, &name) };
         if let Some(p) = picture {
+            let p = explorer_art::on_face(p, theme, grayed);
             crate::colors16::draw_picture(&mut strip, theme, &p, px + shift, py + shift);
         }
         if era == Era::Win2000 && b.tool == Tool::Views {
@@ -557,6 +558,7 @@ pub fn paint(fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts, era: Era, ch: &
         let shift = i32::from(look == Flat::Pressed);
         let state = if look == Flat::Plain { "cold" } else { "hot" };
         if let Some(p) = explorer_art::picture(era, &format!("go_{state}")) {
+            let p = explorer_art::on_face(p, theme, false);
             crate::colors16::draw_picture(fb, theme, &p, g.x + 3 + shift, g.y + 3 + shift);
         }
         font.draw(fb, g.x + 23 + shift, g.y + 4 + shift, "Go", c.text);
