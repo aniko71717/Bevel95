@@ -380,7 +380,11 @@ pub fn paint_bar(fb: &mut Framebuffer, fonts: &Fonts, bar: &Bar) -> BarLayout {
                 }
             }
             if let SlotOf::Pinned(k, None) = *s {
-                slot.launch = bar.seven_launch.filter(|l| l.0 == k).map_or(0, |l| l.1);
+                slot.launch = bar.seven_launch.filter(|l| l.0 == k).map(|(_, ms)| seven::Launch {
+                    ms,
+                    colour: slot.icon.as_ref().map_or(seven::HOT_DEFAULT, seven::hot_colour),
+                    front: aero,
+                });
             }
             if later(s) { Slot { icon: None, ..slot } } else { slot }
         })
