@@ -69,12 +69,25 @@ pub struct Fetched {
     pub levels: Vec<u8>,
 }
 
+/// One cluster of a shaped word (`Source::shape`): how many of the word's characters it stands for, and
+/// its picture (the character in it is set by the one who asked).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cluster {
+    pub chars: usize,
+    pub fetched: Fetched,
+}
+
 /// Where fetched characters come from: the Windows side's drawing (bevel-winkit's `font::extra`),
 /// or a test's stand-in. Called from any thread that measures or draws; it should answer in well
 /// under a millisecond (it is asked once per character and face, while a line is measured).
 pub trait Source: Send + Sync {
     /// `ch` drawn to fit `want`, or `None` when no font of the PC has it (it stays "?").
     fn fetch(&self, want: &Want, ch: char) -> Option<Fetched>;
+    /// `word` (letters of `shaped::letter`, at most `shaped::WORD`) shaped as a whole to fit `want`:
+    /// its clusters in the text's order. `None`: no font of the PC has its script.
+    fn shape(&self, _want: &Want, _word: &str) -> Option<Vec<Cluster>> {
+        None
+    }
     /// Told once per program when the store first fills and begins to let go of the least recently
     /// used characters (the Windows side logs it; no character is told).
     fn store_filled(&self) {}
@@ -185,6 +198,11 @@ fn with_entry<R>(entry: Entry, work: impl FnOnce() -> R) -> R {
 
 fn current() -> Option<Entry> {
     OVERRIDE.with(|o| o.borrow().clone()).or_else(|| INSTALLED.get().cloned())
+}
+
+/// The source in force and its id, for the store of shaped words (`shaped`).
+pub(super) fn source() -> Option<(Arc<dyn Source>, u64)> {
+    current().map(|e| (e.source, e.id))
 }
 
 /// How many glyphs the store of the source in force keeps now, and how many "no font has it"
@@ -311,14 +329,22 @@ pub fn east_asian(ch: char) -> bool {
     )
 }
 
-/// Whether a character the font lacks is asked of the source at all. Not: ASCII and controls; the
-/// right-to-left scripts (Hebrew, Arabic, Syriac, Thaana, N'Ko and their presentation forms) and the
-/// scripts whose letters must be shaped or reordered (the Indic scripts, Tibetan, Myanmar, Khmer,
-/// Mongolian and the like): drawn letter by letter, left to right and unshaped, they would read
-/// wrong, which is worse than the honest "?" (decisions.md); private-use characters; and everything
-/// beyond the Basic Multilingual Plane (emoji, the rare Han of the extensions).
+/// Whether a character the font lacks is asked of the source at all, by itself. Not: ASCII and
+/// controls; the letters that are shaped with their neighbours (`shaped::letter`: Arabic, the Indic
+/// scripts and the like, whole words of which are asked for by `Source::shape`; drawn letter by
+/// letter they would read wrong, which is worse than the honest "?"); private-use characters. Beyond
+/// the Basic Multilingual Plane: the emoji and symbols (one colour, as GDI draws them) and the rare
+/// Han of the extensions, not the ancient scripts that need shaping.
 pub fn fetchable(ch: char) -> bool {
     let c = ch as u32;
+    // Arabic's digits, comma and percent sign stand alone in a line (`shaped::letter` leaves them out).
+    // Yiddish's double letters need no shaping.
+    if matches!(c, 0x05F0..=0x05F2 | 0x060C | 0x0660..=0x0669 | 0x066A..=0x066C | 0x06F0..=0x06F9) {
+        return true;
+    }
+    if c > 0xFFFF {
+        return matches!(c, 0x1_D000..=0x1_D7FF | 0x1_F000..=0x1_FBFF | 0x2_0000..=0x3_FFFF);
+    }
     let complex = matches!(
         c,
         0x0590..=0x08FF
@@ -373,7 +399,7 @@ impl Font {
     /// Whether characters this font lacks are fetched. Not for Notepad's letters (Fixedsys, Lucida
     /// Console): its editor counts every character as one cell 8 wide, so a wider glyph would spill
     /// over its neighbour; there they stay "?" (decisions.md).
-    fn fetches(&self) -> bool {
+    pub(super) fn fetches(&self) -> bool {
         !(self.name.eq_ignore_ascii_case("Fixedsys") || self.name.eq_ignore_ascii_case("Lucida Console"))
     }
 
@@ -395,7 +421,15 @@ impl Font {
         }
     }
 
-    fn want(&self) -> Want<'_> {
+    /// This face, size and cell in one number: the stores' key beside the character or word.
+    pub(super) fn face_key(&self) -> u64 {
+        let want = self.want();
+        let mut h = std::hash::DefaultHasher::new();
+        (want.language, want.face, want.em, want.height, want.ascent, want.bold, want.smoothing, !self.gray.is_empty()).hash(&mut h);
+        h.finish()
+    }
+
+    pub(super) fn want(&self) -> Want<'_> {
         Want {
             language: crate::language::current(),
             face: &self.name,
@@ -416,12 +450,7 @@ impl Font {
         }
         let entry = current()?;
         let want = self.want();
-        let face = {
-            let mut h = std::hash::DefaultHasher::new();
-            (want.language, want.face, want.em, want.height, want.ascent, want.bold, want.smoothing, !self.gray.is_empty()).hash(&mut h);
-            h.finish()
-        };
-        let key = (face, ch);
+        let key = (self.face_key(), ch);
         {
             let mut stores = STORES.lock().ok()?;
             let store = stores.entry(entry.id).or_default();
@@ -465,7 +494,7 @@ impl Font {
 
     /// A fetched glyph checked against this font's cell (an ink of the wrong size is refused, never
     /// drawn out of place), with its levels or shares made where this font needs them.
-    fn accept(&self, f: Fetched, ch: char) -> Option<Extra> {
+    pub(super) fn accept(&self, f: Fetched, ch: char) -> Option<Extra> {
         let Fetched { mut glyph, levels } = f;
         glyph.ch = ch;
         let pixels = (glyph.ink_w.max(0) * self.height) as usize;
@@ -568,7 +597,7 @@ mod tests {
         with_source(src.clone(), || {
             let f = sans();
             assert_eq!(f.glyph('א').ch, 'א');
-            for ch in ['\u{0627}', '\u{0915}', '\u{1F600}', '\u{E000}'] {
+            for ch in ['\u{0627}', '\u{0915}', '\u{1_0900}', '\u{E000}'] {
                 assert_eq!(f.glyph(ch).ch, '?', "U+{:04X}", ch as u32);
             }
             assert_eq!(src.asked.load(Ordering::SeqCst), 0, "never asked");

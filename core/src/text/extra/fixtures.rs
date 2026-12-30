@@ -269,6 +269,90 @@ pub fn language_fixture<R>(lang: Language, paint: impl FnOnce() -> R) -> R {
     language::with_language(lang, || with_source(SOURCE.clone(), paint))
 }
 
+// Shaped words (`text::shaped`) for the golden pictures of names in Arabic and Thai: a plain text file
+// of the clusters one Windows gave for the classic looks' letters, so the pictures are the same on
+// every PC. A face's heading, then per word "= word" and per cluster "characters advance left width"
+// and its rows.
+
+/// The words of the made-up names in the golden pictures.
+const SHAPED: [&str; 4] = ["ملف", "الصور", "نص", "รูปภาพ"];
+
+fn shaped_file() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shaped/words.txt")
+}
+
+fn shaped_faces() -> Vec<Font> {
+    let mut all: Vec<Font> = Vec::new();
+    for face in ["MS Sans Serif", "Tahoma"] {
+        all.extend([false, true].map(|bold| text::stored(face, 11, bold).unwrap()));
+    }
+    all.push(text::xp_caption().clone());
+    all
+}
+
+/// Called from the Windows-only ignored test (`regenerate_shaped_words`).
+pub fn write_shaped(source: &dyn Source) {
+    use std::fmt::Write;
+    let mut out = String::new();
+    language::with_language(Language::En, || {
+        for font in shaped_faces() {
+            let want = font.want();
+            writeln!(out, "[{}]", tag(&want)).unwrap();
+            for word in SHAPED {
+                writeln!(out, "= {word}").unwrap();
+                for c in source.shape(&want, word).expect("a font for each word") {
+                    let g = c.fetched.glyph;
+                    writeln!(out, "{} {} {} {}", c.chars, g.advance, g.ink_x, g.ink_w).unwrap();
+                    for row in g.ink.chunks(g.ink_w.max(1) as usize) {
+                        writeln!(out, "{}", row.iter().map(|&on| if on { '#' } else { '.' }).collect::<String>()).unwrap();
+                    }
+                }
+            }
+        }
+    });
+    std::fs::create_dir_all(shaped_file().parent().unwrap()).unwrap();
+    std::fs::write(shaped_file(), out).unwrap();
+}
+
+struct ShapedWords(HashMap<(String, String), Vec<super::Cluster>>);
+
+impl Source for ShapedWords {
+    fn fetch(&self, want: &Want, ch: char) -> Option<Fetched> {
+        panic!("{ch} fetched for {}: not in the fixture", tag(want))
+    }
+    fn shape(&self, want: &Want, word: &str) -> Option<Vec<super::Cluster>> {
+        let kept = self.0.get(&(tag(want), word.to_string()));
+        // (a word cut short by "..." is shaped anew: not in the fixture, so a picture must fit its names)
+        Some(kept.unwrap_or_else(|| panic!("{word} for {} is not in the fixture", tag(want))).clone())
+    }
+}
+
+/// Runs `paint` with the fixture's words, under English.
+pub fn shaped_fixture<R>(paint: impl FnOnce() -> R) -> R {
+    static SOURCE: LazyLock<Arc<ShapedWords>> = LazyLock::new(|| {
+        let file = std::fs::read_to_string(shaped_file()).unwrap();
+        let heights: HashMap<String, i32> = language::with_language(Language::En, || shaped_faces().iter().map(|f| (tag(&f.want()), f.height)).collect());
+        let (mut words, mut face, mut word) = (HashMap::new(), String::new(), String::new());
+        let mut lines = file.lines();
+        while let Some(line) = lines.next() {
+            if let Some(f) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                face = f.to_string();
+            } else if let Some(w) = line.strip_prefix("= ") {
+                word = w.to_string();
+            } else {
+                let n: Vec<i32> = line.split(' ').map(|n| n.parse().unwrap()).collect();
+                let rows = if n[3] > 0 { heights[&face] as usize } else { 0 };
+                let ink = lines.by_ref().take(rows).flat_map(str::chars).map(|c| c == '#').collect();
+                let glyph = Glyph { ch: ' ', advance: n[1], ink_x: n[2], ink_w: n[3], ink };
+                let cluster = super::Cluster { chars: n[0] as usize, fetched: Fetched { glyph, levels: Vec::new() } };
+                words.entry((face.clone(), word.clone())).or_insert_with(Vec::new).push(cluster);
+            }
+        }
+        Arc::new(ShapedWords(words))
+    });
+    language::with_language(Language::En, || with_source(SOURCE.clone(), paint))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

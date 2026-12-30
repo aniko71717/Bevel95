@@ -290,6 +290,37 @@ fn write(name: &str, fb: &Framebuffer) {
     std::fs::write(dir.join(format!("{name}-x2.png")), png(&big)).expect("a preview picture");
 }
 
+/// Made-up names in the scripts whose words are shaped as a whole (GitHub issue 114), beside the
+/// others: Arabic, Persian, Hebrew, Thai, Hindi, Bengali, Tamil, Korean, Greek, Cyrillic, an emoji.
+#[test]
+#[ignore = "this PC's fonts: writes private/probes/cjk/preview/shaped-*"]
+fn write_shaped_previews() {
+    bevel_winkit::font::extra::install();
+    let names = [
+        "ملف الصور", "تقرير ٢٠٢٤ (نهائي).txt", "يوم 30-12-2024 RAR", "پرونده گزارش", "مُحَمَّد", "תמונות משפחה", "รูปภาพที่บ้าน", "น้ำผึ้ง", "मेरी तस्वीरें",
+        "আমার ছবি", "எனது படங்கள்", "내 사진", "Φωτογραφίες", "Фотографии", "Party 🎉 2026",
+    ];
+    use bevel_core::text::{segoe, stored, tahoma_cleartype, xp_caption};
+    let fonts = [
+        ("ms-sans-serif", stored("MS Sans Serif", 11, false).unwrap()),
+        ("ms-sans-serif-bold", stored("MS Sans Serif", 11, true).unwrap()),
+        ("tahoma", stored("Tahoma", 11, false).unwrap()),
+        ("xp-caption", xp_caption().clone()),
+        ("segoe-12", segoe(12, false).clone()),
+        ("segoe-24", segoe(24, false).clone()),
+        ("tahoma-cleartype", tahoma_cleartype(false).clone()),
+    ];
+    for (slug, font) in &fonts {
+        let row = font.height + 2;
+        let mut fb = Framebuffer::new(names.iter().map(|n| font.measure(n)).max().unwrap() + 12, names.len() as i32 * row + 4, 0xFFFF_FFFF);
+        for (k, name) in names.iter().enumerate() {
+            font.draw(&mut fb, 6, 2 + k as i32 * row, name, 0xFF00_0000);
+            assert_eq!(font.question_marks(name), 0, "{name} in {slug}");
+        }
+        write(&format!("shaped-{slug}"), &fb);
+    }
+}
+
 #[test]
 #[ignore = "this PC's fonts: writes private/probes/cjk/preview"]
 fn write_cjk_previews() {

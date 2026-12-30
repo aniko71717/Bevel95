@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use bevel_core::language::Language;
 use bevel_core::text::Glyph;
-use bevel_core::text::extra::{Fetched, Smoothing, Source, Want};
+use bevel_core::text::extra::{Cluster, Fetched, Smoothing, Source, Want};
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, SIZE};
 use windows_sys::Win32::Globalization::{GetSystemDefaultLCID, GetUserDefaultLCID, GetUserDefaultUILanguage};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -36,6 +36,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_MULTI_SZ, RegGetValueW};
 
 use crate::log::log;
+
+mod shape;
 
 /// Installs Windows' drawing as this program's source of characters the stored letters lack. Called
 /// once at each program's start; it asks Windows nothing until a character first needs it.
@@ -183,6 +185,11 @@ struct State {
     /// one that could not be asked.
     maps: HashMap<String, Option<Vec<(u16, u16)>>>,
     orders: HashMap<(&'static str, Option<Lang>), Vec<String>>,
+    /// Each face's characters beyond the Basic Multilingual Plane (first and last), from its own
+    /// character map: `GetFontUnicodeRanges` knows none of them.
+    beyond: HashMap<String, Vec<(u32, u32)>>,
+    /// The size and place at which a script's words fit a look's cell (`shape`).
+    fits: HashMap<shape::FitKey, (i32, i32)>,
     failed: bool,
 }
 
@@ -241,7 +248,7 @@ fn make_state() -> Option<State> {
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextAlign(dc, TA_LEFT | TA_BASELINE);
         SetTextColor(dc, 0x00FF_FFFF);
-        Some(State { dc, dib, old, bits: bits.cast(), fonts: HashMap::new(), maps: HashMap::new(), orders: HashMap::new(), failed: false })
+        Some(State { dc, dib, old, bits: bits.cast(), fonts: HashMap::new(), maps: HashMap::new(), orders: HashMap::new(), beyond: HashMap::new(), fits: HashMap::new(), failed: false })
     }
 }
 
@@ -278,6 +285,26 @@ impl State {
                 u32::from(unit) < u32::from(low) + u32::from(n)
             }
         })
+    }
+
+    /// Whether `face` has `ch`, a character beyond the Basic Multilingual Plane (an emoji).
+    fn has_beyond(&mut self, face: &str, ch: char, em: i32) -> bool {
+        // (asked for a common letter first: a face that is not installed has nothing)
+        if !self.beyond.contains_key(face) {
+            let known = self.has(face, u16::from(b' '), em) || self.has(face, 0x00A0, em);
+            let ranges = known.then(|| self.font(face, em, false, false, NONANTIALIASED_QUALITY)).flatten().map_or_else(Vec::new, |f| {
+                // SAFETY: the font selected for the reading and the old one put back.
+                unsafe {
+                    let old = SelectObject(self.dc, f);
+                    let cmap = table(self.dc, *b"cmap", 1 << 22);
+                    SelectObject(self.dc, old);
+                    beyond_bmp(&cmap)
+                }
+            });
+            self.beyond.insert(face.to_string(), ranges);
+        }
+        let c = ch as u32;
+        self.beyond.get(face).is_some_and(|r| r.iter().any(|&(first, last)| (first..=last).contains(&c)))
     }
 
     /// The character map of the font Windows gave for `face`, or `None` when Windows gave another
@@ -391,22 +418,47 @@ impl State {
     }
 }
 
-/// The family names (name ids 1 and 16, Windows' own records, every language) of the font
-/// selected into `dc`, read from its `name` table; empty where it has none (a bitmap font).
-fn family_names(dc: HDC) -> Vec<String> {
-    const NAME: u32 = u32::from_le_bytes(*b"name");
+/// The table `tag` of the font selected into `dc`, at most `most` bytes; empty where it has none.
+fn table(dc: HDC, tag: [u8; 4], most: u32) -> Vec<u8> {
+    let tag = u32::from_le_bytes(tag);
     // SAFETY: a size query, then a buffer of that size.
-    let bytes = unsafe {
-        let n = GetFontData(dc, NAME, 0, std::ptr::null_mut(), 0);
-        if n == u32::MAX || n == 0 || n > 1 << 20 {
+    unsafe {
+        let n = GetFontData(dc, tag, 0, std::ptr::null_mut(), 0);
+        if n == u32::MAX || n == 0 || n > most {
             return Vec::new();
         }
         let mut b = vec![0u8; n as usize];
-        if GetFontData(dc, NAME, 0, b.as_mut_ptr().cast(), n) != n {
-            return Vec::new();
+        if GetFontData(dc, tag, 0, b.as_mut_ptr().cast(), n) == n { b } else { Vec::new() }
+    }
+}
+
+/// The characters beyond the Basic Multilingual Plane a font's `cmap` table names, as (first, last):
+/// its format 12 subtables (OpenType's "segmented coverage"). Any damage ends the reading.
+fn beyond_bmp(cmap: &[u8]) -> Vec<(u32, u32)> {
+    let u16_at = |at: usize| cmap.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+    let u32_at = |at: usize| cmap.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    let mut out = Vec::new();
+    for k in 0..usize::from(u16_at(2).unwrap_or(0)) {
+        let Some(at) = u32_at(4 + 8 * k + 4).map(|o| o as usize) else { break };
+        if u16_at(at) != Some(12) {
+            continue;
         }
-        b
-    };
+        let groups = u32_at(at + 12).unwrap_or(0).min(100_000) as usize;
+        for g in 0..groups {
+            let group = at + 16 + 12 * g;
+            let (Some(first), Some(last), Some(glyph)) = (u32_at(group), u32_at(group + 4), u32_at(group + 8)) else { break };
+            if last > 0xFFFF && first <= last && glyph != 0 {
+                out.push((first.max(0x1_0000), last));
+            }
+        }
+    }
+    out
+}
+
+/// The family names (name ids 1 and 16, Windows' own records, every language) of the font
+/// selected into `dc`, read from its `name` table; empty where it has none (a bitmap font).
+fn family_names(dc: HDC) -> Vec<String> {
+    let bytes = table(dc, *b"name", 1 << 20);
     let u16_at = |at: usize| bytes.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
     let (Some(count), Some(strings)) = (u16_at(2), u16_at(4)) else { return Vec::new() };
     let mut out = Vec::new();
@@ -456,8 +508,39 @@ impl Source for Gdi {
     }
 
     fn fetch(&self, want: &Want, ch: char) -> Option<Fetched> {
-        let mut unit = [0u16; 2];
-        if ch.encode_utf16(&mut unit).len() != 1 || want.em <= 0 || want.em > 40 || want.height <= 0 || want.height > 48 {
+        self.with_faces(want, |state, faces| {
+            let mut unit = [0u16; 2];
+            let beyond = ch.encode_utf16(&mut unit).len() == 2;
+            // Emoji in one colour from Windows' emoji font, the rare Han from its extension fonts.
+            for face in faces.iter().map(String::as_str).chain(BEYOND.into_iter().filter(|_| beyond)) {
+                if if beyond { state.has_beyond(face, ch, want.em) } else { state.has(face, unit[0], want.em) } {
+                    let got = state.draw(face, want, ch);
+                    if got.is_none() && !state.failed {
+                        state.failed = true;
+                        log("extra letters: Windows could not draw a character a font has; it shows as \"?\" (logged once)");
+                    }
+                    return got;
+                }
+            }
+            None
+        })
+    }
+
+    fn shape(&self, want: &Want, word: &str) -> Option<Vec<Cluster>> {
+        if word.chars().count() > bevel_core::text::shaped::WORD {
+            return None;
+        }
+        self.with_faces(want, |state, faces| state.shape(faces, want, word))
+    }
+}
+
+/// Fonts of today's Windows with characters beyond the Basic Multilingual Plane, after the others.
+const BEYOND: [&str; 5] = ["Segoe UI Emoji", "Segoe UI Symbol", "SimSun-ExtB", "MingLiU-ExtB", "Cambria Math"];
+
+impl Gdi {
+    /// Runs `work` with the drawing state and the faces to try beside `want`'s, behind the one lock.
+    fn with_faces<R>(&self, want: &Want, work: impl FnOnce(&mut State, &[String]) -> Option<R>) -> Option<R> {
+        if want.em <= 0 || want.em > 53 || want.height <= 0 || want.height > 64 {
             return None;
         }
         let mut guard = self.state.lock().ok()?;
@@ -479,17 +562,7 @@ impl Source for Gdi {
             log(&format!("extra letters: beside {base}, the fonts tried in order: {} (East Asian language first: {pref:?})", faces.join(", ")));
             faces
         }).clone();
-        for face in &faces {
-            if state.has(face, unit[0], want.em) {
-                let got = state.draw(face, want, ch);
-                if got.is_none() && !state.failed {
-                    state.failed = true;
-                    log("extra letters: Windows could not draw a character a font has; it shows as \"?\" (logged once)");
-                }
-                return got;
-            }
-        }
-        None
+        work(state, &faces)
     }
 }
 
@@ -507,6 +580,12 @@ mod tests {
     #[ignore = "writes only the extra letters requested by the translated golden pictures"]
     fn regenerate_translation_glyphs() {
         bevel_core::text::extra::fixtures::write_glyphs(&Gdi::new());
+    }
+
+    #[test]
+    #[ignore = "writes the shaped words of the golden pictures from the installed fonts"]
+    fn regenerate_shaped_words() {
+        bevel_core::text::extra::fixtures::write_shaped(&Gdi::new());
     }
 
     fn want(face: &str, bold: bool, smoothing: Smoothing) -> Want<'_> {

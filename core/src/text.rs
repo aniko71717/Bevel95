@@ -14,6 +14,7 @@ use crate::fb::Framebuffer;
 pub(crate) mod bidi;
 pub mod extra;
 mod hebrew;
+pub mod shaped;
 pub(crate) use hebrew::vista_links;
 
 /// The fixed MS Sans Serif face used by classic dialog templates and HTML Help controls,
@@ -493,15 +494,27 @@ static NOTHING: Glyph = Glyph { ch: '\u{200B}', advance: 0, ink_x: 0, ink_w: 0, 
 
 /// Marks that only steer how text is laid out (zero-width spaces and joiners, direction marks
 /// and embeddings, the word joiner and invisible operators, variation selectors, the byte
-/// order mark): Bevel95's own rule draws them as nothing. Windows 95 showed most as "?".
+/// order mark), the points under and over Hebrew letters (the look's letters are unpointed, and
+/// read without them), and the skin tone and tags after an emoji (drawn in one colour): Bevel95's
+/// own rule draws them as nothing. Windows 95 showed most as "?".
 fn invisible(ch: char) -> bool {
     matches!(
         ch,
         '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
             | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
+            | '\u{0591}'..='\u{05BD}'
+            | '\u{05BF}'
+            | '\u{05C1}'
+            | '\u{05C2}'
+            | '\u{05C4}'
+            | '\u{05C5}'
+            | '\u{05C7}'
+            | '\u{1F3FB}'..='\u{1F3FF}'
+            | '\u{E0020}'..='\u{E007F}'
     )
 }
 
@@ -618,6 +631,12 @@ pub fn same_name(a: &str, b: &str) -> bool {
     a.chars().map(upper).eq(b.chars().map(upper))
 }
 
+/// The characters of `text` (by their places in it) as they stand on a line, from the left (`bidi`),
+/// for the check against Windows' own order.
+pub fn standing_order(text: &str) -> Vec<usize> {
+    bidi::order(text).map_or_else(|| (0..text.chars().count()).collect(), |o| o.into_iter().map(|(i, _)| i).collect())
+}
+
 /// A word (text without spaces) cut where a line may break inside it: between East Asian
 /// characters (`extra::break_before`; Chinese and Japanese names have no spaces). A word of other
 /// letters comes back whole, so wrapping by `split(' ')` and then by these pieces breaks Western
@@ -729,12 +748,11 @@ impl Font {
     fn draw_gray(&self, fb: &mut Framebuffer, x: i32, y: i32, text: &str, color: u32) -> i32 {
         let mut pen = x;
         let mut cover: std::collections::BTreeMap<(i32, i32), u8> = std::collections::BTreeMap::new();
-        for (ch, _) in extra::groups(&bidi::visual(text)) {
-            let pick = self.pick(ch);
-            let (g, a) = match &pick {
+        self.each_shown(text, |pick| {
+            let (g, a) = match pick {
                 Pick::Own(i) => (&self.glyphs[*i], &self.gray[*i]),
                 Pick::Extra(e) => (&e.glyph, &e.gray),
-                Pick::Nothing => continue,
+                Pick::Nothing => return,
             };
             for row in 0..self.height {
                 for col in 0..g.ink_w {
@@ -746,7 +764,7 @@ impl Font {
                 }
             }
             pen += g.advance;
-        }
+        });
         for ((px, py), a) in cover {
             if px >= 0 && py >= 0 && px < fb.width && py < fb.height {
                 let back = fb.get(px, py);
@@ -987,13 +1005,56 @@ impl Font {
     /// The width each character of `text` takes as shown: a display group (`extra::groups`: a
     /// decomposed Hangul syllable or voiced kana) gives its composed glyph's width to its first
     /// character and 0 to the rest, so the widths add up to `measure`'s at every group's end.
+    /// A cluster of a shaped word (`shaped`) likewise.
     pub fn advances(&self, text: &str) -> Vec<i32> {
         let mut out = Vec::with_capacity(text.len());
+        if shaped::any(text) {
+            for u in self.units(text) {
+                out.push(self.width_of(&u.pick));
+                out.extend(std::iter::repeat_n(0, u.chars - 1));
+            }
+            return out;
+        }
         for (shown, n) in extra::groups(text) {
             out.push(self.glyph(shown).advance);
             out.extend(std::iter::repeat_n(0, n - 1));
         }
         out
+    }
+
+    /// Hands `each` the glyphs of `text` as they stand on the line, from the left: the one way every
+    /// drawing of a line goes. Words that are shaped as a whole come as their clusters (`shaped`).
+    fn each_shown(&self, text: &str, mut each: impl FnMut(&Pick)) {
+        if shaped::any(text) {
+            self.shown_units(text).iter().for_each(|u| each(&u.pick));
+        } else {
+            extra::groups(&bidi::visual(text)).for_each(|(ch, _)| each(&self.pick(ch)));
+        }
+    }
+
+    /// The glyph `pick` stands for.
+    fn picked<'a>(&'a self, pick: &'a Pick) -> &'a Glyph {
+        match pick {
+            Pick::Own(i) => &self.glyphs[*i],
+            Pick::Extra(e) => &e.glyph,
+            Pick::Nothing => &NOTHING,
+        }
+    }
+
+    fn width_of(&self, pick: &Pick) -> i32 {
+        self.picked(pick).advance
+    }
+
+    /// `text`'s glyphs as they stand on the line, from the left.
+    pub(crate) fn each_glyph(&self, text: &str, mut each: impl FnMut(&Glyph)) {
+        self.each_shown(text, |pick| each(self.picked(pick)));
+    }
+
+    /// How many characters of `text` show as "?" that are none (the tests of names in every script).
+    pub fn question_marks(&self, text: &str) -> usize {
+        let mut shown = 0;
+        self.each_glyph(text, |g| shown += usize::from(g.ch == FALLBACK));
+        shown.saturating_sub(text.matches(FALLBACK).count())
     }
 
     /// `glyph`'s choice for `ch`. Without a source of fetched characters (the headless tests) it is
@@ -1089,6 +1150,9 @@ impl Font {
     /// Width of `text` in pixels (the sum of the advances of its display groups: `extra::groups`;
     /// for text without decomposed Hangul or kana, one per character as always).
     pub fn measure(&self, text: &str) -> i32 {
+        if shaped::any(text) {
+            return self.units(text).iter().map(|u| self.width_of(&u.pick)).sum();
+        }
         extra::groups(text).map(|(c, _)| self.glyph(c).advance).sum()
     }
 
@@ -1108,8 +1172,7 @@ impl Font {
             return self.draw_smooth(fb, x, y, text, color, x);
         }
         let mut pen = x;
-        for (ch, _) in extra::groups(&bidi::visual(text)) {
-            let g = self.glyph(ch);
+        self.each_glyph(text, |g| {
             for row in 0..self.height {
                 for col in 0..g.ink_w {
                     if g.ink[(row * g.ink_w + col) as usize] {
@@ -1118,7 +1181,7 @@ impl Font {
                 }
             }
             pen += g.advance;
-        }
+        });
         pen - x
     }
 
@@ -1142,12 +1205,11 @@ impl Font {
     pub fn coverage(&self, text: &str) -> Vec<((i32, i32), [u8; 3])> {
         let mut pen = 0;
         let mut cover: std::collections::BTreeMap<(i32, i32), [u8; 3]> = std::collections::BTreeMap::new();
-        for (ch, _) in extra::groups(&bidi::visual(text)) {
-            let pick = self.pick(ch);
-            let (g, l) = match &pick {
+        self.each_shown(text, |pick| {
+            let (g, l) = match pick {
                 Pick::Own(i) => (&self.glyphs[*i], self.levels.get(*i).map(Vec::as_slice)),
                 Pick::Extra(e) => (&e.glyph, Some(e.levels.as_slice())),
-                Pick::Nothing => continue,
+                Pick::Nothing => return,
             };
             for row in 0..self.height {
                 for col in 0..g.ink_w {
@@ -1168,7 +1230,7 @@ impl Font {
                 }
             }
             pen += g.advance;
-        }
+        });
         cover.into_iter().collect()
     }
 
@@ -1181,12 +1243,11 @@ impl Font {
         }
         let mut pen = x;
         let mut cover: std::collections::BTreeMap<(i32, i32), [u8; 3]> = std::collections::BTreeMap::new();
-        for (ch, _) in extra::groups(&bidi::visual(text)) {
-            let pick = self.pick(ch);
-            let (g, l) = match &pick {
+        self.each_shown(text, |pick| {
+            let (g, l) = match pick {
                 Pick::Own(i) => (&self.glyphs[*i], &self.levels[*i]),
                 Pick::Extra(e) => (&e.glyph, &e.levels),
-                Pick::Nothing => continue,
+                Pick::Nothing => return,
             };
             for row in 0..self.height {
                 for col in 0..g.ink_w {
@@ -1201,7 +1262,7 @@ impl Font {
                 }
             }
             pen += g.advance;
-        }
+        });
         for ((px, py), k) in cover {
             if px >= if self.dialog { clip.max(0) } else { 0 } && py >= 0 && px < fb.width && py < fb.height {
                 let back = fb.get(px, py);
@@ -1224,12 +1285,11 @@ impl Font {
         }
         let mut pen = x;
         let mut cover: std::collections::BTreeMap<(i32, i32), [u8; 3]> = std::collections::BTreeMap::new();
-        for (ch, _) in extra::groups(&bidi::visual(text)) {
-            let pick = self.pick(ch);
-            let (g, l) = match &pick {
+        self.each_shown(text, |pick| {
+            let (g, l) = match pick {
                 Pick::Own(i) => (&self.glyphs[*i], &self.levels[*i]),
                 Pick::Extra(e) => (&e.glyph, &e.levels),
-                Pick::Nothing => continue,
+                Pick::Nothing => return,
             };
             for row in 0..self.height {
                 for col in 0..g.ink_w {
@@ -1243,7 +1303,7 @@ impl Font {
                 }
             }
             pen += g.advance;
-        }
+        });
         let (w, h) = (fb.width, fb.height);
         for ((px, py), k) in cover.into_iter().filter(|((px, py), _)| *px >= 0 && *py >= 0 && *px < w && *py < h) {
             let a = u32::from(COMPOSITED[usize::from(k[0] + 2 * k[1] + k[2]).min(24)]);
@@ -1273,7 +1333,7 @@ impl Font {
         let width = self.draw(fb, x, y, &shown, color);
         let cut_short = shown != text;
         if let (true, Some(k), false) = (show_key, key, cut_short) {
-            if bidi::hebrew(&text) && crate::kit_letters::notes(self) {
+            if bidi::reads_right(&text) && crate::kit_letters::notes(self) {
                 crate::kit_letters::underline_last(k);
             } else if let Some((dx, w)) = self.key_span(&text, k) {
                 fb.hline(x + dx, y + self.height - 1, w + self.overhang, color);
@@ -1295,6 +1355,17 @@ impl Font {
 
     /// Pen and advance of the logical access key in the displayed line.
     pub(crate) fn key_span(&self, text: &str, k: usize) -> Option<(i32, i32)> {
+        if shaped::any(text) {
+            let mut pen = 0;
+            for u in self.shown_units(text) {
+                let w = self.width_of(&u.pick);
+                if (u.at..u.at + u.chars).contains(&k) {
+                    return Some((pen, w));
+                }
+                pen += w;
+            }
+            return None;
+        }
         let (shown, at) = bidi::arrange(text, Some(k));
         let (byte, ch) = shown.char_indices().nth(at?)?;
         Some((self.measure(&shown[..byte]), self.glyph(ch).advance))
@@ -1318,6 +1389,9 @@ impl Font {
             let dot = self.glyph('.').advance.max(1);
             out.extend(std::iter::repeat_n('.', (max_w / dot).clamp(0, 3) as usize));
             return out;
+        }
+        if shaped::any(text) {
+            return self.elide_shaped(text, max_w, dots_w);
         }
         // Whole display groups (a decomposed syllable is never cut in two), each kept in its own
         // characters.
