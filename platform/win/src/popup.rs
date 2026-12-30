@@ -983,6 +983,12 @@ fn show_root(bar: HWND, kind: Kind, menu: Menu, style: MenuStyle, (layout, rect,
     let finals = start_finals(&kind, &mut menu, &layout, icon_scale);
     let colors = with_app(|app| (app.monitor, app.seven_color, app.seven_transparency, scale));
     let aero = colors.and_then(|c| seven_glass(bar, hwnd, &menu, rect, c)).map(|(a, _)| a);
+    if aero.is_some()
+        && let Some(c) = colors
+        && let Some(r) = seven_glass_place(&menu, rect, c.3)
+    {
+        crate::glass::keep_fresh(hwnd, hwnd, WM_MENU_GLASS, r, &c.0, c.1, c.2, c.3);
+    }
     let first_frame = FirstFrame { input, ..Default::default() };
     let popup = Popup { hwnd, kind, menu, style, layout, rect, scale, parent_entry: None, previous, tracking: false, finals, layered, coverage: Vec::new(), pending: false, first_frame, aero, fade: None, blinks: Default::default() };
     with_app(|app| app.menus.push(popup));
@@ -2041,19 +2047,24 @@ fn create(owner: HWND, rect: Rect, submenu: bool, layered: bool) -> Option<HWND>
 /// monitor; the plain colour when the screen cannot be read. Never waited for: read on the glass's
 /// thread (`glass::glass_over`), the menu's window `hwnd` hears when it is (`WM_MENU_GLASS`) and the
 /// plain colour stands in until then; the second element says whether it is the glass read.
-/// shortcut: read once as the menu opens (Windows' follows what changes behind it), read again on
-/// a change behind it if that shows.
+/// While the menu stands open its glass follows what changes behind it, as Windows' did
+/// (`glass::keep_fresh`; read once as it opened before 2026-12-30: GitHub issue 109).
 /// Above size 2 the menu is drawn at its 1x pixels and enlarged (`popup_scale`): its glass is read
 /// for its body on the screen, at those 1x pixels (`glass::glass_enlarged`), and laid under it
 /// there (`new_picture`).
 fn seven_glass(bar: HWND, hwnd: HWND, menu: &Menu, rect: Rect, colors: MenuColors) -> Option<((Framebuffer, Rect), bool)> {
     let (monitor, color, clear, factor) = colors;
-    let body = factor.rect(bevel_core::seven_start::glass_rect(menu)?);
-    let r = Rect::new(rect.x + body.x, rect.y + body.y, body.w, body.h);
+    let r = seven_glass_place(menu, rect, factor)?;
     let (glass, ready) = crate::glass::glass_over(bar, hwnd, WM_MENU_GLASS, r, &monitor, color, clear, factor)
         .or_else(|| crate::glass::glass_over(bar, hwnd, WM_MENU_GLASS, r, &monitor, color, false, factor))?;
     let m = Rect::new(monitor.left, monitor.top, monitor.right - monitor.left, monitor.bottom - monitor.top);
     Some(((glass, m), ready))
+}
+
+/// Where the glass part of 7's Start menu lies on the screen, its window at `rect`.
+fn seven_glass_place(menu: &Menu, rect: Rect, factor: Scale) -> Option<Rect> {
+    let body = factor.rect(bevel_core::seven_start::glass_rect(menu)?);
+    Some(Rect::new(rect.x + body.x, rect.y + body.y, body.w, body.h))
 }
 
 /// The bar's monitor, Aero's colour and transparency, and the factor 7's Start menu is enlarged by
@@ -2067,6 +2078,7 @@ fn menu_colors() -> Option<MenuColors> {
 /// The glass's thread read 7's Start menu's glass (`WM_MENU_GLASS`): laid under the menu, which
 /// is presented again.
 fn seven_glass_read(hwnd: HWND) {
+    let began = Instant::now();
     let Some(colors) = menu_colors() else { return };
     let bar = BAR_HWND.load(Ordering::SeqCst) as HWND;
     let Some((menu, rect)) = with_app(|app| app.menus.iter().find(|p| p.hwnd == hwnd && p.aero.is_some()).map(|p| (p.menu.clone(), p.rect))).flatten() else {
@@ -2078,7 +2090,9 @@ fn seven_glass_read(hwnd: HWND) {
             p.aero = Some(aero);
         }
     });
-    repaint(hwnd);
+    // (at once, not posted: what it costs is known to the glass's thread before the next read)
+    present(hwnd);
+    crate::glass::painted(hwnd, began);
 }
 
 /// Takes a menu's window off the windows the glass reads leave out, before it goes (`create`).

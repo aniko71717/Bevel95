@@ -275,6 +275,7 @@ pub fn open(owner: HWND) -> bool {
     }
     if aero.is_some() {
         crate::glass::leave_out(hwnd);
+        crate::glass::keep_flyout_fresh(hwnd, rect, factor);
     }
     let opening = OPENING.fetch_add(1, Ordering::SeqCst) + 1;
     OPEN.with(|cell| {
@@ -410,6 +411,9 @@ fn relayout(hwnd: HWND) {
         return;
     }
     let at = if aero.is_some() { crate::layered::shadowed(rect, factor) } else { rect };
+    if aero.is_some() {
+        crate::glass::keep_flyout_fresh(hwnd, rect, factor);
+    }
     with_open(|o| {
         o.selected = if folded { o.selected } else { layout.wifi.and_then(|w| w.selected) };
         (o.layout, o.rect, o.aero) = (layout, rect, aero);
@@ -482,10 +486,11 @@ pub fn close(give_back_focus: bool) -> bool {
     true
 }
 
-/// The bar was painted: the glass asked for when the flyout opened is taken once it is read (the
-/// glass's thread repaints the bar then; the bar's thread never waits for it).
+/// The bar was painted: the glass asked for when the flyout opened, or made again since because the
+/// screen behind changed, is taken once it is read (the glass's thread repaints the bar then; the
+/// bar's thread never waits for it).
 pub fn follow() {
-    let Some((hwnd, rect, f)) = with_open(|o| o.aero.as_ref().is_some_and(|a| !a.read).then_some((o.hwnd, o.rect, o.factor))).flatten() else {
+    let Some((hwnd, rect, f)) = with_open(|o| o.aero.as_ref().is_some_and(|a| !a.read || crate::glass::flyout_waits(o.rect, o.factor)).then_some((o.hwnd, o.rect, o.factor))).flatten() else {
         return;
     };
     let glass = with_app(|app| (app.monitor, app.seven_color, app.seven_transparency))

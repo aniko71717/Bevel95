@@ -138,6 +138,7 @@ fn reflected(g: Framebuffer, at: Rect, monitor: &RECT, factor: Scale) -> Framebu
 
 /// The glass behind the previews was read: laid behind them, if they still show over that strip.
 fn glass_arrived(hwnd: HWND) {
+    let began = Instant::now();
     let Some((at, factor)) = STATE.with(|s| s.borrow().open.as_ref().map(|o| (o.glass_at, o.layout.scale))) else { return };
     let Some((monitor, color, clear)) = with_app(|app| (app.monitor, app.seven_color, app.seven_transparency)) else { return };
     let bar = crate::bar::BAR_HWND.load(std::sync::atomic::Ordering::SeqCst) as HWND;
@@ -150,6 +151,7 @@ fn glass_arrived(hwnd: HWND) {
         }
     });
     paint(hwnd);
+    crate::glass::painted(hwnd, began);
 }
 
 /// Our window, made at the first use (null if Windows refused).
@@ -440,6 +442,8 @@ fn prepare(hwnd: HWND, task: usize, windows: Vec<HWND>) -> Option<Open> {
         _ => reflected(glass, glass_at, &monitor, factor),
     };
     LAST_GLASS.set(Some((glass_at, glass.clone())));
+    // (and again whenever what is behind them changes, while they show)
+    crate::glass::keep_fresh(hwnd, hwnd, WM_GLASS, glass_at, &monitor, color, clear, factor);
     // (drawn sharp: each window's small picture asked at its final size)
     let side = layout.entries.first().map_or(layout.geo.icon, |e| e.icon.w);
     let hd = drawn_sharp_at(hd, &layout);
@@ -496,6 +500,7 @@ pub fn close() {
     if hwnd.is_null() {
         return;
     }
+    crate::glass::leave_be(hwnd);
     // SAFETY: our own window and its timers.
     unsafe {
         KillTimer(hwnd, SHOW);

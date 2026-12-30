@@ -38,8 +38,10 @@ use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 #[cfg(test)]
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
-pub use bevel_winkit::magnifier::{leave_out, let_in};
+pub use bevel_winkit::magnifier::leave_out;
 use bevel_winkit::magnifier::{self, forget_readers, read_behind, read_without};
+
+use crate::glass_still::{self, For, Found};
 #[cfg(test)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -532,6 +534,8 @@ fn serve(jobs: &mpsc::Receiver<Job>) {
     // SAFETY: a plain query.
     GLASS_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
     let (mut left, mut changes, mut since) = (0, magnifier::filter_generation(), None);
+    // The panels that stand still over the screen (`glass_still`): looked behind between the bar's reads.
+    let mut still = glass_still::Watching::default();
     let (mut last, mut moved, mut gap, mut made_at) = (Instant::now() - FRAME, false, FRAME, None::<Instant>);
     let mut kept: Option<Kept> = None;
     let (mut reads, mut steps) = (crate::frame::Times::new("Aero: the glass's reads"), crate::frame::Times::new("Aero: the glass's steps (read, blur)"));
@@ -547,7 +551,9 @@ fn serve(jobs: &mpsc::Receiver<Job>) {
         }
         if let Some(at) = MOVED.lock().unwrap_or_else(|e| e.into_inner()).take() {
             (left, moved, since) = (STILL_READS, true, since.or(Some(at)));
+            still.stirred();
         }
+        still.follow();
         let next = next_read(last, moved, gap, made_at, TAKEN.load(Ordering::SeqCst));
         match jobs.try_recv() {
             Ok(job) => {
@@ -557,6 +563,13 @@ fn serve(jobs: &mpsc::Receiver<Job>) {
             Err(mpsc::TryRecvError::Disconnected) => return,
             Err(mpsc::TryRecvError::Empty) => {}
         }
+        // A panel's look, where the bar's own read is not due (or the panel has waited long enough).
+        let panel_due = still.next_due();
+        let now = Instant::now();
+        if panel_due.is_some_and(|d| d <= now && (left == 0 || now < next || d + PANEL_PATIENCE <= now)) {
+            look_behind_a_panel(&mut still, &mut changes);
+            continue;
+        }
         // Nothing to do now: asleep until a job (each sent with a message: `send`), a message to
         // the thread's windows, or the next read's time. Never asleep without answering messages:
         // the magnifiers' host is a top-level window, so a program that broadcasts a message
@@ -564,9 +577,15 @@ fn serve(jobs: &mpsc::Receiver<Job>) {
         let wait = if left == 0 {
             INFINITE
         } else {
-            let ms = next.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000);
-            u32::try_from(ms).unwrap_or(INFINITE - 1)
+            ms_until(next)
         };
+        let wait_panel = panel_due.map_or(INFINITE, ms_until);
+        if wait_panel < wait {
+            // A panel's look comes first (or a message, a job): the loop's top sees to it.
+            // SAFETY: no handles, only this thread's queue waited on.
+            unsafe { MsgWaitForMultipleObjectsEx(0, null(), wait_panel, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+            continue;
+        }
         if wait > 0 {
             // SAFETY: no handles, only this thread's queue waited on.
             let woke = unsafe { MsgWaitForMultipleObjectsEx(0, null(), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
@@ -637,9 +656,157 @@ fn serve(jobs: &mpsc::Receiver<Job>) {
     }
 }
 
-/// The glasses read for windows over the bar (`glass_over`), not taken yet: place, colour, factor,
-/// glass.
-static OVER: Mutex<Vec<(Rect, Colorization, Scale, Framebuffer)>> = Mutex::new(Vec::new());
+/// How long a panel's look gives way to the bar's own reads while a window moves behind the bar.
+const PANEL_PATIENCE: Duration = Duration::from_millis(60);
+
+/// The milliseconds until `t`, rounded up (never "for ever").
+fn ms_until(t: Instant) -> u32 {
+    let ms = t.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000);
+    u32::try_from(ms).unwrap_or(INFINITE - 1)
+}
+
+/// One look behind the panel whose turn it is (`glass_still`): nothing, or its glass made again and
+/// handed over as `glass_over`'s is, or the word given. `changes`: the windows left out as the
+/// magnifiers have them (as the bar's own reads keep it).
+fn look_behind_a_panel(still: &mut glass_still::Watching, changes: &mut u32) {
+    let now = Instant::now();
+    let Some((id, panel)) = still.due_at(now) else { return };
+    // Read only while the bar's glass may be, and while the panel shows (its window hidden: nothing).
+    // SAFETY: a plain query of a window that may be gone (then it is not visible).
+    if !MAY_READ.load(Ordering::SeqCst) || unsafe { IsWindowVisible(panel.hwnd as HWND) } == 0 {
+        panel.wait(now + glass_still::RESTING);
+        return;
+    }
+    // The last glass not taken yet (its thread is busy): no other is made meanwhile.
+    if let For::Glass { r, color, factor, .. } = panel.what
+        && ready(r, color, factor)
+        && panel.untaken()
+    {
+        panel.wait(now + glass_still::CHANGING);
+        return;
+    }
+    let left_out = magnifier::filter_generation();
+    if *changes != left_out {
+        *changes = left_out;
+        forget_readers();
+    }
+    let bar = crate::bar::BAR_HWND.load(Ordering::SeqCst) as HWND;
+    match (panel.look(now, &mut |r| read_behind(bar, r)), panel.what) {
+        (Found::New(around), For::Glass { r, color, factor, to, msg }) => {
+            let read = now.elapsed();
+            let g = glass_of(&around, panel.at(), r, factor, &color);
+            // (a read mostly waits for the screen's next frame: about a quarter of it is work)
+            panel.cost(now.elapsed() - read * 3 / 4);
+            // (Not for a panel that closed or went elsewhere meanwhile: a window opened later at the
+            // same place would take it for the screen behind it now.)
+            glass_still::while_kept(id, || hand_over(to, msg, (r, color, factor, g)));
+        }
+        (Found::Word, For::Word(tell)) => {
+            let hwnd = panel.hwnd;
+            glass_still::while_kept(id, || tell(hwnd));
+        }
+        _ => {}
+    }
+}
+
+/// Keeps the glass of our open panel `hwnd` as the screen behind it is from now on (`glass_still`):
+/// the glass of `r` made again when that changed, and `to` told as `glass_over` tells it (asked
+/// again, that gives the new glass). Asked again for another place, the last one counts; `let_in`
+/// ends it. With Enable transparency cleared (`clear` false) nothing is read.
+#[allow(clippy::too_many_arguments)]
+pub fn keep_fresh(hwnd: HWND, to: HWND, msg: u32, r: Rect, monitor: &RECT, color: Colorization, clear: bool, factor: Scale) {
+    if !clear {
+        glass_still::forget(hwnd as usize);
+        return;
+    }
+    let at = reach_by(r, rect(monitor), factor);
+    glass_still::keep(hwnd as usize, For::Glass { r, color, factor, to: to as usize, msg }, at, Vec::new());
+    later(|| {});
+}
+
+/// `keep_fresh` for a flyout over the bar whose glass is `bare_glass_at`'s (the box of hidden icons,
+/// the volume and the network): the bar is painted when its glass was made again, and its `follow`
+/// takes it (`flyout_waits`).
+pub fn keep_flyout_fresh(hwnd: HWND, r: Rect, factor: Scale) {
+    let bar = crate::bar::BAR_HWND.load(Ordering::SeqCst) as HWND;
+    if let Some((monitor, color, clear)) = crate::bar::with_app(|app| (app.monitor, app.seven_color, app.seven_transparency)) {
+        keep_fresh(hwnd, bar, 0, r, &monitor, color, clear, factor);
+    }
+}
+
+/// Whether a new glass of a flyout's place `r` waits to be taken.
+pub fn flyout_waits(r: Rect, factor: Scale) -> bool {
+    crate::bar::with_app(|app| app.seven_color).is_some_and(|color| ready(r, color, factor))
+}
+
+/// Has `tell` called (on the glass's thread) with our window `hwnd` when the screen under one of the
+/// `strips` of its frame changed (each with the blur's reach round it on `monitor`): the window's
+/// own glass is read by itself (`frame_glass`). Until `let_in`, or asked again for another place.
+pub fn tell_of_changes(hwnd: HWND, strips: &[Rect], monitor: &RECT, tell: fn(usize)) {
+    let strips: Vec<Rect> = strips.iter().map(|r| reach(*r, rect(monitor))).collect();
+    let at = strips.first().copied().unwrap_or_default();
+    glass_still::keep(hwnd as usize, For::Word(tell), at, strips);
+    later(|| {});
+}
+
+/// Ends what was kept behind our window `hwnd` (`keep_fresh`, `tell_of_changes`: it closes or hides):
+/// a glass of it not taken yet goes too.
+pub fn leave_be(hwnd: HWND) {
+    if let Some(For::Glass { r, to, .. }) = glass_still::forget(hwnd as usize) {
+        OVER.lock().unwrap_or_else(|e| e.into_inner()).retain(|o| o.glass.0 != r || o.to != to);
+    }
+}
+
+/// Takes `hwnd` off the windows left out of the glass (before it is destroyed), and ends what was
+/// kept behind it.
+pub fn let_in(hwnd: HWND) {
+    leave_be(hwnd);
+    magnifier::let_in(hwnd);
+}
+
+/// The panel `hwnd` took a new glass and painted it, which began at `began`: a slow painting holds
+/// the next back (`glass_still`).
+pub fn painted(hwnd: HWND, began: Instant) {
+    glass_still::painted(hwnd as usize, began.elapsed());
+}
+
+/// A glass read for a window over the bar: its place, colour, factor and picture.
+type OverGlass = (Rect, Colorization, Scale, Framebuffer);
+
+/// A glass not taken yet, and the window told of it.
+struct Over {
+    to: usize,
+    glass: OverGlass,
+}
+
+/// The glasses read for windows over the bar (`glass_over`), not taken yet.
+static OVER: Mutex<Vec<Over>> = Mutex::new(Vec::new());
+
+/// Whether a glass of `r` waits to be taken (`glass_over` gives it): for the panels the bar's paint
+/// tells (`tray_box::follow`).
+pub fn ready(r: Rect, color: Colorization, factor: Scale) -> bool {
+    OVER.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|o| (o.glass.0, o.glass.1, o.glass.2) == (r, color, factor))
+}
+
+/// The glass is there for `to` to take, and `to` hears of it (`msg`; 0: it is painted again).
+fn hand_over(to: usize, msg: u32, glass: OverGlass) {
+    let mut over = OVER.lock().unwrap_or_else(|e| e.into_inner());
+    over.retain(|o| o.glass.0 != glass.0);
+    // A few at most: one never taken (its window gone) does not stay for ever.
+    if over.len() >= 4 {
+        over.remove(0);
+    }
+    over.push(Over { to, glass });
+    drop(over);
+    // SAFETY: our window, only a repaint queued or a word posted (from any thread).
+    unsafe {
+        if msg == 0 {
+            InvalidateRect(to as HWND, null(), 0);
+        } else {
+            PostMessageW(to as HWND, msg, 0, 0);
+        }
+    }
+}
 
 /// The glass behind `r` (screen pixels) on `monitor`, the bar `bar` and the windows `leave_out`
 /// was given unseen, without the reflection (a flyout's frame lays its own: `seven::flyout`), at
@@ -662,8 +829,8 @@ pub fn glass_over(bar: HWND, to: HWND, msg: u32, r: Rect, monitor: &RECT, color:
     }
     // (taken once: a window opened again reads afresh)
     let mut over = OVER.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(k) = over.iter().position(|o| o.0 == r && o.1 == color && o.2 == factor) {
-        return Some((over.swap_remove(k).3, true));
+    if let Some(k) = over.iter().position(|o| (o.glass.0, o.glass.1, o.glass.2) == (r, color, factor)) {
+        return Some((over.swap_remove(k).glass.3, true));
     }
     drop(over);
     if FAILED.load(Ordering::SeqCst) {
@@ -674,22 +841,7 @@ pub fn glass_over(bar: HWND, to: HWND, msg: u32, r: Rect, monitor: &RECT, color:
         let at = reach_by(r, monitor, factor);
         let Some(around) = read_behind(bar as HWND, at) else { return };
         let g = glass_of(&around, at, r, factor, &color);
-        let mut over = OVER.lock().unwrap_or_else(|e| e.into_inner());
-        over.retain(|o| o.0 != r);
-        // A few at most: one never taken (its window gone) does not stay for ever.
-        if over.len() >= 4 {
-            over.remove(0);
-        }
-        over.push((r, color, factor, g));
-        drop(over);
-        // SAFETY: our window, only a repaint queued or a word posted (from any thread).
-        unsafe {
-            if msg == 0 {
-                InvalidateRect(to as HWND, null(), 0);
-            } else {
-                PostMessageW(to as HWND, msg, 0, 0);
-            }
-        }
+        hand_over(to, msg, (r, color, factor, g));
     });
     Some((opaque, false))
 }
@@ -773,6 +925,90 @@ mod tests {
         }
         // SAFETY: ours.
         unsafe { DestroyWindow(bar) };
+    }
+
+    /// A panel's glass over a window of the test's own, live (run by hand, `--ignored --nocapture`: it
+    /// shows that window for a quarter of a minute): what `keep_fresh` costs at rest and over a
+    /// backdrop painted ten times a second with no window event, and that the glass follows it.
+    #[test]
+    #[ignore = "shows a window on the screen; a measurement, run by hand"]
+    fn a_panels_glass_follows_a_backdrop_without_window_events() {
+        use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, GdiFlush, GetDC, ReleaseDC};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow, WM_APP, WS_EX_NOACTIVATE, WS_EX_TOPMOST};
+        const TOLD: u32 = WM_APP + 40;
+        let stat = wide("Static");
+        let place = Rect::new(60, 60, 860, 1000);
+        // SAFETY: two windows of ours, never activated: the backdrop, and a panel one pixel large.
+        let (backdrop, panel) = unsafe {
+            let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+            let make = |r: Rect| CreateWindowExW(ex, stat.as_ptr(), null(), WS_POPUP, r.x, r.y, r.w, r.h, null_mut(), null_mut(), GetModuleHandleW(null()), null());
+            let (b, p) = (make(place), make(Rect::new(60, 60, 1, 1)));
+            ShowWindow(b, SW_SHOWNOACTIVATE);
+            ShowWindow(p, SW_SHOWNOACTIVATE);
+            (b, p)
+        };
+        crate::bar::BAR_HWND.store(panel as usize,Ordering::SeqCst);
+        leave_out(panel);
+        let paint = |step: u32| {
+            let r = RECT { left: 0, top: 0, right: place.w, bottom: place.h };
+            // SAFETY: our own window's surface and a brush of ours.
+            unsafe {
+                let (dc, brush) = (GetDC(backdrop), CreateSolidBrush(0x0060_4020 + (step % 40) * 0x0003_0303));
+                FillRect(dc, &r, brush);
+                GdiFlush();
+                DeleteObject(brush);
+                ReleaseDC(backdrop, dc);
+            }
+        };
+        let monitor = RECT { left: 0, top: 0, right: 4000, bottom: 4000 };
+        let cpu = || on_glass(thread_cpu_us).unwrap_or(0);
+        for (w, h, factor) in [(430, 620, Scale::ONE), (840, 980, Scale::from_quarters(8))] {
+            let r = Rect::new(70, 70, w, h);
+            let color = Colorization::default();
+            // The panel takes each glass at once, as the menu's window does.
+            let run = |changing: bool| {
+                let (began, before) = (Instant::now(), cpu());
+                let (mut told, mut last, mut step) = (0, 0u32, 0u32);
+                while began.elapsed() < Duration::from_secs(5) {
+                    if changing && began.elapsed().as_millis() as u32 / 100 > last {
+                        last += 1;
+                        step += 1;
+                        paint(step);
+                    }
+                    let mut msg = MSG::default();
+                    // SAFETY: this thread's own messages.
+                    while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                        if msg.message == TOLD
+                            && let Some((_, true)) = glass_over(panel, panel, TOLD, r, &monitor, color, true, factor)
+                        {
+                            told += 1;
+                        }
+                        unsafe { DispatchMessageW(&msg) };
+                    }
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+                (told, (cpu() - before) / 1000)
+            };
+            paint(0);
+            std::thread::sleep(Duration::from_millis(300));
+            keep_fresh(panel, panel, TOLD, r, &monitor, color, true, factor);
+            let (first, _) = run(false);
+            let (still, still_ms) = run(false);
+            let (moving, moving_ms) = run(true);
+            let (after, after_ms) = run(false);
+            println!(
+                "{w} x {h}: opened {first} glass; still 5 s: {still} glasses, {still_ms} ms of the glass's thread; changing ten times a second 5 s: {moving} glasses, {moving_ms} ms; then still 5 s: {after} glasses, {after_ms} ms"
+            );
+            assert!(first <= 2 && still == 0, "a still backdrop makes no glass");
+            assert!(moving >= 12, "the glass follows what no window event tells");
+            assert!(after <= 1);
+        }
+        // SAFETY: ours.
+        unsafe {
+            let_in(panel);
+            DestroyWindow(panel);
+            DestroyWindow(backdrop);
+        }
     }
 
     /// The watcher reads on its own thread while the bar's thread reads too: each gets its own

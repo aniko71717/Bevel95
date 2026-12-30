@@ -45,6 +45,7 @@ mod find_window;
 mod fullscreen;
 mod frame;
 mod frame_glass;
+mod glass_still;
 mod glass;
 mod install;
 mod installed;

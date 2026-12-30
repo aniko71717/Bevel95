@@ -87,16 +87,22 @@ const NO_READER: Reader = Reader { mag: null_mut(), left_out: null_mut(), change
 
 /// The magnifiers' host window (never shown) and one magnifier for each size read lately (the
 /// bar's, the previews', a flyout's): making one costs about 90 ms, a read at its size about 5.
+/// Sixteen sizes since 2026-12-30 (three before), each made only when first read: the bar's, an open
+/// panel's whole place and its band, and for each of the three windows with a glass frame that can
+/// stand open together its whole place and its strips' three sizes are read in turn (the bar's
+/// `glass_still`): 15. A size put out by another would be made again at every read.
 #[derive(Clone, Copy)]
 struct Mag {
     host: HWND,
-    readers: [Reader; 3],
+    readers: [Reader; READERS],
     reads: u32,
 }
 
+const READERS: usize = 16;
+
 thread_local! {
     /// Each thread's magnifiers (the bar's thread's, the watcher's); null until made.
-    static MAGNIFIER: Cell<Mag> = const { Cell::new(Mag { host: null_mut(), readers: [NO_READER; 3], reads: 0 }) };
+    static MAGNIFIER: Cell<Mag> = const { Cell::new(Mag { host: null_mut(), readers: [NO_READER; READERS], reads: 0 }) };
 }
 
 fn also_out() -> std::sync::MutexGuard<'static, Vec<usize>> {

@@ -105,7 +105,11 @@ impl Slot {
                 return;
             }
             r.run = 0;
-            if r.pending {
+        }
+        watch_behind(self, hwnd);
+        {
+            let mut r = self.reads();
+            if r.hwnd == hwnd as usize && r.pending {
                 r.again = true;
                 return;
             }
@@ -278,6 +282,40 @@ fn ask_glass(slot: Slot, hwnd: HWND, by_pace: bool) {
     });
 }
 
+/// Has the pixels under the frame's strips looked at from now on, where the window stands
+/// (`glass::tell_of_changes`): what changes behind a still window without a window event (a video, a
+/// page redrawn) starts its reads too. Before 2026-12-30 it did not, and a run of reads that found
+/// nothing new for one step ended for good: over a backdrop changing ten times a second the second
+/// read, 50 ms after the first, found it unchanged (three glasses in five seconds, 2026-12-19).
+fn watch_behind(slot: Slot, hwnd: HWND) {
+    if !live_glass() {
+        return;
+    }
+    let Some(monitor) = with_app(|app| app.monitor) else { return };
+    let (rect, s) = (window_rect(hwnd), slot.reads().scale);
+    let mut strips = strips(rect.w, rect.h, s).map(|r| Rect::new(rect.x + r.x, rect.y + r.y, r.w, r.h));
+    // The two sides in one size (up to three pixels more of the left one): one magnifier reads both.
+    strips[2].w = strips[2].w.max(strips[3].w);
+    crate::glass::tell_of_changes(hwnd, &strips, &monitor, behind_changed);
+}
+
+/// The pixels behind the still window `h` changed (on the glass's thread): as another window's
+/// event (`screen_changed`), for this window alone.
+fn behind_changed(h: usize) {
+    for m in &READS {
+        let mut r = m.lock().unwrap_or_else(|e| e.into_inner());
+        if r.hwnd != h {
+            continue;
+        }
+        r.run = behind_run(r.run);
+        drop(r);
+        // SAFETY: a message without pointers for our own window.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(h as _, windows_sys::Win32::UI::WindowsAndMessaging::WM_TIMER, GLASS_TIMER, 0)
+        };
+    }
+}
+
 /// Another window moved, showed, hid or came forward (the bar's hook): what lies behind a still
 /// window changed, at low priority (the person, 2026-12-20: "windows don't often change under you
 /// ... more commonly you move a window yourself"): its reads go at the slow pace only
@@ -332,6 +370,19 @@ fn strips_signature(fb: &Framebuffer, at: Rect, rect: Rect, s: bevel_core::scale
     out
 }
 
+/// The four strips of the frame's glass in a window `w` x `h` screen pixels, at its corner.
+fn strips(w: i32, h: i32, s: Scale) -> [Rect; 4] {
+    use bevel_core::aero_controls::{BORDER, TOP};
+    let (top, side) = (s.len(TOP) + 1, s.len(BORDER) + 1);
+    [
+        Rect::new(0, 0, w, top),
+        Rect::new(0, h - side, w, side),
+        Rect::new(0, top, side, h - top - side),
+        // Started on a multiple of 4: the blur across goes by the column's phase.
+        Rect::new((w - side) & !3, top, w - ((w - side) & !3), h - top - side),
+    ]
+}
+
 /// The sheet's glass at `rect` (screen pixels) from the screen `fb` read at `at`, at the form's
 /// 1x pixels (on the glass's thread). Only the frame's strips are blurred: the client covers the
 /// rest (a quarter of the work of the whole window; a pixel more each way for the enlarged
@@ -344,17 +395,8 @@ fn made_glass(
     color: Colorization,
     s: bevel_core::scale::Scale,
 ) -> Glass {
-    use bevel_core::aero_controls::{BORDER, TOP};
     let mut big = Framebuffer::new(rect.w.max(1), rect.h.max(1), color.opaque());
-    let (top, side) = (s.len(TOP) + 1, s.len(BORDER) + 1);
-    let strips = [
-        Rect::new(0, 0, rect.w, top),
-        Rect::new(0, rect.h - side, rect.w, side),
-        Rect::new(0, top, side, rect.h - top - side),
-        // Started on a multiple of 4: the blur across goes by the column's phase.
-        Rect::new((rect.w - side) & !3, top, rect.w - ((rect.w - side) & !3), rect.h - top - side),
-    ];
-    for r in strips.into_iter().filter(|r| r.w > 0 && r.h > 0) {
+    for r in strips(rect.w, rect.h, s).into_iter().filter(|r| r.w > 0 && r.h > 0) {
         let part = bevel_core::seven::glass::glass(fb, rect.x + r.x - at.x, rect.y + r.y - at.y, r.w, r.h, &color);
         big.blit(&part, r.x, r.y);
     }

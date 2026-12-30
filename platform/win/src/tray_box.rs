@@ -155,6 +155,7 @@ pub fn open(owner: HWND) {
     }
     if aero.is_some() {
         crate::glass::leave_out(hwnd);
+        crate::glass::keep_flyout_fresh(hwnd, rect, factor);
     }
     OPEN.with(|cell| *cell.borrow_mut() = Some(Open { hwnd, keys, icons, layout, factor, rect, aero, previous, pressed: None, hover: None, tracking: false, glow: Vec::new(), glow_at: Instant::now(), hd }));
     repaint(hwnd);
@@ -243,8 +244,8 @@ pub fn follow() {
     let Some((dpi, factor, _, centre, bar_top, screen)) = crate::bar::tray_box_anchor() else {
         return;
     };
-    // The glass read since the box opened (the bar is painted when it is ready).
-    let waiting = with_open(|o| o.aero.as_ref().is_some_and(|a| !a.read).then_some((o.hwnd, o.rect, o.factor))).flatten();
+    // The glass read since the box opened, or made again since (the bar is painted when it is ready).
+    let waiting = with_open(|o| o.aero.as_ref().is_some_and(|a| !a.read || crate::glass::flyout_waits(o.rect, o.factor)).then_some((o.hwnd, o.rect, o.factor))).flatten();
     if let Some((hwnd, rect, f)) = waiting
         && let Some((glass, true)) = crate::bar::with_app(|app| (app.monitor, app.seven_color, app.seven_transparency))
             .and_then(|(monitor, color, clear)| crate::glass::bare_glass_at(BAR_HWND.load(Ordering::SeqCst) as HWND, rect, &monitor, color, clear, f))
@@ -278,6 +279,9 @@ pub fn follow() {
             return;
         }
         with_open(|o| (o.layout, o.factor, o.rect, o.aero) = (layout, factor, rect, now));
+        if aero {
+            crate::glass::keep_flyout_fresh(hwnd, rect, factor);
+        }
         if !aero {
             // SAFETY: our own window (the Aero one is moved by its picture: `present`).
             unsafe { SetWindowPos(hwnd, HWND_TOPMOST, rect.x, rect.y, rect.w, rect.h, SWP_NOACTIVATE) };
