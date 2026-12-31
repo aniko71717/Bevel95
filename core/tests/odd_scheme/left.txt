@@ -29,6 +29,9 @@ win2000-desktop-pattern 464
 win2000-desktop-rename 806
 win2000-desktop-rename-extension 882
 win2000-desktop-select 445
+win2000-desktop-shift-delete-file 1094
+win2000-desktop-shift-delete-folder 1094
+win2000-desktop-shift-delete-several 1094
 win2000-desktop-wallpaper-center 472
 win2000-desktop-wallpaper-stretch 462
 win2000-desktop-wallpaper-tile 462
@@ -169,6 +172,9 @@ win95-desktop-pattern 793
 win95-desktop-rename 1635
 win95-desktop-rename-extension 1711
 win95-desktop-select 811
+win95-desktop-shift-delete-file 1989
+win95-desktop-shift-delete-folder 1989
+win95-desktop-shift-delete-several 1989
 win95-desktop-wallpaper-center 33957
 win95-desktop-wallpaper-tile 235198
 win95-display-appearance 49108
@@ -292,6 +298,9 @@ win98-desktop-pattern 61723
 win98-desktop-rename 982
 win98-desktop-rename-extension 1058
 win98-desktop-select 501
+win98-desktop-shift-delete-file 1270
+win98-desktop-shift-delete-folder 1270
+win98-desktop-shift-delete-several 1270
 win98-desktop-wallpaper-center 31824
 win98-desktop-wallpaper-stretch 471
 win98-desktop-wallpaper-tile 453

@@ -1701,7 +1701,7 @@ impl FolderWindow {
                 // Places that open as Windows' own (Control Panel, Printers, the Recycle Bin).
                 return Some(vec![Effect::Activate(Part::TreeChosen)]);
             }
-            Key::Delete => return command(Command::TreeRow(crate::desktop::DesktopCommand::Delete)),
+            Key::Delete => return command(Command::TreeRow(crate::desktop::DesktopCommand::Delete).with_shift(mods.shift && !mods.ctrl)),
             Key::Other(0x58) if mods.ctrl => return command(Command::TreeRow(crate::desktop::DesktopCommand::Cut)),
             Key::Other(0x43) if mods.ctrl => return command(Command::TreeRow(crate::desktop::DesktopCommand::Copy)),
             Key::Other(0x56) if mods.ctrl => return command(Command::TreeRow(crate::desktop::DesktopCommand::Paste)),
@@ -3112,7 +3112,7 @@ impl Form for FolderWindow {
         }
         match key {
             Key::Enter if !self.view.selection().is_empty() => Some(vec![Effect::Activate(Part::Open)]),
-            Key::Delete => command(Command::Shared(D::Delete)),
+            Key::Delete => command(Command::Shared(D::Delete).with_shift(mods.shift && !mods.ctrl)),
             Key::Other(VK_F2) if !mods.ctrl && !mods.shift => command(Command::Shared(D::Rename)),
             Key::Other(VK_F5) => command(Command::Shared(D::Refresh)),
             Key::Other(VK_BACK) => command(Command::Up),
@@ -4581,6 +4581,12 @@ mod tests {
         assert_eq!(w.view.selection(), vec![1]);
         let key = |w: &mut FolderWindow, k: Key| w.key(k, Mods::default()).unwrap();
         assert_eq!(key(&mut w, Key::Delete), vec![Effect::Activate(Part::Command(Command::Shared(D::Delete)))]);
+        // With Shift for good, on the icons and in the tree; with Ctrl too it is a plain Delete.
+        let shift = Mods { shift: true, ctrl: false };
+        assert_eq!(w.key(Key::Delete, shift), Some(vec![Effect::Activate(Part::Command(Command::Shared(D::DeleteForGood)))]));
+        assert_eq!(w.key(Key::Delete, Mods { ctrl: true, ..shift }), Some(vec![Effect::Activate(Part::Command(Command::Shared(D::Delete)))]));
+        assert_eq!(w.tree_key(Key::Delete, shift), Some(vec![Effect::Activate(Part::Command(Command::TreeRow(D::DeleteForGood)))]));
+        assert_eq!(w.tree_key(Key::Delete, Mods::default()), Some(vec![Effect::Activate(Part::Command(Command::TreeRow(D::Delete)))]));
         assert_eq!(key(&mut w, Key::Other(VK_F2)), vec![Effect::Activate(Part::Command(Command::Shared(D::Rename)))]);
         assert_eq!(key(&mut w, Key::Other(VK_BACK)), vec![Effect::Activate(Part::Command(Command::Up))]);
         assert_eq!(key(&mut w, Key::Enter), vec![Effect::Activate(Part::Open)]);

@@ -2284,10 +2284,15 @@ fn run_desktop_command_now(code: usize, by_keyboard: bool, ticket: u32) {
     let command = DesktopCommand::from_code(code);
     let targets = desktop::targets_of(ticket);
     if let Some(c) = command
-        && matches!(c, Open | Explore | Cut | Copy | CreateShortcut | Delete | Rename | ItemProperties | EmptyRecycleBin)
+        && matches!(c, Open | Explore | Cut | Copy | CreateShortcut | Delete | DeleteForGood | Rename | ItemProperties | EmptyRecycleBin)
     {
         let kinds: Vec<_> = targets.iter().map(|t| t.kind).collect();
-        let offered = bevel_core::desktop::desktop_item_entries(&kinds).contains(&Some(c));
+        let offered = bevel_core::desktop::desktop_item_entries(&kinds).contains(&Some(c.offered_as()));
+        // For good only where Shift was seen (`desktop::note_for_good`), whatever a message says.
+        if c == DeleteForGood && !desktop::take_for_good(ticket) {
+            log("desktop: a deletion for good without Shift+Delete behind it was refused");
+            return;
+        }
         // Alt+Enter with nothing selected: the desktop's own Properties.
         if c == ItemProperties && targets.is_empty() {
             properties_window::open_settings_on(Page::Desktop);
@@ -2336,10 +2341,10 @@ fn run_desktop_command_now(code: usize, by_keyboard: bool, ticket: u32) {
         }
         // Bevel95's own icons are only taken off the desktop (GitHub issue 18; `desktop_item_entries`
         // offers Delete for them alone or for files alone).
-        Some(Delete) if targets.iter().all(|t| matches!(t.kind, bevel_core::desktop::ItemKind::System(_))) => {
+        Some(Delete | DeleteForGood) if targets.iter().all(|t| matches!(t.kind, bevel_core::desktop::ItemKind::System(_))) => {
             desktop::ask_take_off(&targets, by_keyboard);
         }
-        Some(Delete) => crate::confirm_window::ask_delete(targets, by_keyboard),
+        Some(c @ (Delete | DeleteForGood)) => crate::confirm_window::ask_delete(targets, by_keyboard, c == DeleteForGood),
         Some(EmptyRecycleBin) => crate::confirm_window::ask_empty(by_keyboard),
         Some(Rename) => {
             if let Some(t) = targets.into_iter().next() {
@@ -3626,9 +3631,8 @@ fn seven_number(bar: HWND, slot: usize, mods: bevel_core::win_number::Mods) {
                 return;
             }
             launch_seven_slot(&start);
-            if link.is_some() && plain && aero_now() {
-                with_app(|app| app.seven_launch = Some((start, Instant::now())));
-                crate::frame::start(bar, LAUNCH);
+            if link.is_some() && plain {
+                light_seven_start(bar, start);
             }
         }
         Act::StartAsAdmin => {
@@ -3684,6 +3688,14 @@ fn explore_my_computer() {
         log("Win+E: the folder program is not there; Windows' File Explorer opens");
     }
     window_list::launch("shell:MyComputerFolder");
+}
+
+/// Windows 7's answer to a pinned program just started from its slot `link`: a light blooms in its
+/// button (`seven::Launch`), with Aero and without (Windows 7 Basic had it over a running button's
+/// frame, measured 2026-12-30; Vista's Quick Launch, an ordinary band here, had none).
+fn light_seven_start(bar: HWND, link: String) {
+    with_app(|app| app.seven_launch = Some((link, Instant::now())));
+    crate::frame::start(bar, LAUNCH);
 }
 
 /// Only a plain, confirmed Explorer pin belongs to this route. Preserve
@@ -7771,11 +7783,7 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let over = matches!(seven_extra_at(x, y), Some(SevenExtra::Pinned(l)) if l == link);
                 if over && pinned_start_due(&link, std::time::Instant::now()) {
                     launch_seven_slot(&link);
-                    // Windows 7's launch feedback on the slot: under Aero (Basic as main, none).
-                    if aero_now() {
-                        with_app(|app| app.seven_launch = Some((link, Instant::now())));
-                        crate::frame::start(bar, LAUNCH);
-                    }
+                    light_seven_start(bar, link);
                 }
                 return 0;
             }
@@ -8472,6 +8480,19 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Read in the source: both ways a pinned slot starts its program (a click, Win+number) light its
+    /// button, and neither asks for Aero.
+    #[test]
+    fn a_pinned_start_lights_its_button_without_aero_too() {
+        let code = include_str!("bar.rs").split("\nmod tests {").next().unwrap();
+        assert_eq!(code.matches("light_seven_start(bar, ").count(), 2);
+        assert_eq!(code.matches("app.seven_launch = Some(").count(), 1);
+        for (at, _) in code.match_indices("light_seven_start(bar, ") {
+            let before = &code[..at];
+            assert!(!before[before.rfind("launch_seven_slot(").unwrap()..].contains("aero_now()"));
+        }
+    }
 
     #[test]
     fn only_an_automatic_start_logs_the_resolved_language_code() {

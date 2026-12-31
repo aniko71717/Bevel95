@@ -210,6 +210,9 @@ impl<F: Form> Form for SevenFramed<F> {
     fn show_keys(&mut self) {
         self.inner.show_keys();
     }
+    fn refuses_held_keys(&self) -> bool {
+        self.inner.refuses_held_keys()
+    }
     fn enter(&self) -> F::Part {
         self.inner.enter()
     }

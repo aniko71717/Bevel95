@@ -84,10 +84,25 @@ pub enum DesktopCommand {
     /// Today's Windows' "Run as different user" (Shift held as the menu opened; a program file only):
     /// Windows' "runasuser" verb, its own box asking for the account.
     RunAsOtherUser,
+    /// Delete with Shift held (`with_shift`): for good, past the Recycle Bin, after the look's own
+    /// question for that. No menu holds it as an entry of its own.
+    DeleteForGood,
 }
 
 impl DesktopCommand {
-    const ALL: [DesktopCommand; 31] = [
+    /// This command chosen from a menu, `shift` held or not as it was chosen: Delete then deletes for
+    /// good, as in every Windows. The one place that turns one into the other.
+    pub fn with_shift(self, shift: bool) -> DesktopCommand {
+        if self == DesktopCommand::Delete && shift { DesktopCommand::DeleteForGood } else { self }
+    }
+
+    /// The menu entry that offers this command: where Delete is not offered, neither is deleting for
+    /// good.
+    pub fn offered_as(self) -> DesktopCommand {
+        if self == DesktopCommand::DeleteForGood { DesktopCommand::Delete } else { self }
+    }
+
+    const ALL: [DesktopCommand; 32] = [
         DesktopCommand::Arrange(Arrange::Name),
         DesktopCommand::Arrange(Arrange::Type),
         DesktopCommand::Arrange(Arrange::Size),
@@ -119,6 +134,7 @@ impl DesktopCommand {
         DesktopCommand::UpdatePage,
         DesktopCommand::RunAsAdmin,
         DesktopCommand::RunAsOtherUser,
+        DesktopCommand::DeleteForGood,
     ];
 
     /// A number standing for the command in a window message (`from_code` reads it back).
@@ -546,12 +562,12 @@ pub enum ShortcutKey {
 
 /// What a key does on the desktop, as on Windows' own desktop: Del deletes, F2 renames, Ctrl+X,
 /// Ctrl+C and Ctrl+V cut, copy and paste, Alt+Enter shows the Properties, Shift+F10 and the menu
-/// key open the menu (`Some(None)`). Shift+Del deleted for good in Windows; here it goes to the
-/// Recycle Bin like Del (Bevel95 never deletes the owner's files for good).
+/// key open the menu (`Some(None)`). Shift+Del deletes for good, as in Windows, after its own
+/// question (the person's decision of 2026-12-31; until then it went to the Recycle Bin).
 pub fn shortcut(key: ShortcutKey, ctrl: bool, shift: bool, alt: bool) -> Option<Option<DesktopCommand>> {
     use DesktopCommand::*;
     match (key, ctrl, shift, alt) {
-        (ShortcutKey::Delete, false, _, false) => Some(Some(Delete)),
+        (ShortcutKey::Delete, false, _, false) => Some(Some(Delete.with_shift(shift))),
         (ShortcutKey::F2, false, false, false) => Some(Some(Rename)),
         (ShortcutKey::Letter('X'), true, false, false) => Some(Some(Cut)),
         (ShortcutKey::Letter('C'), true, false, false) => Some(Some(Copy)),
@@ -879,7 +895,17 @@ mod tests {
     fn keys_do_what_they_did_on_the_desktop() {
         use DesktopCommand::*;
         assert_eq!(shortcut(ShortcutKey::Delete, false, false, false), Some(Some(Delete)));
-        assert_eq!(shortcut(ShortcutKey::Delete, false, true, false), Some(Some(Delete)), "Shift+Del still to the Recycle Bin");
+        assert_eq!(shortcut(ShortcutKey::Delete, false, true, false), Some(Some(DeleteForGood)));
+        assert_eq!((shortcut(ShortcutKey::Delete, true, true, false), shortcut(ShortcutKey::Delete, false, true, true)), (None, None), "with Ctrl or Alt nothing");
+        // Only Delete changes with Shift, and only Shift makes it for good; no menu names it.
+        for c in DesktopCommand::ALL {
+            assert_eq!(c.with_shift(false), c);
+            assert_eq!(c.with_shift(true), if c == Delete { DeleteForGood } else { c });
+        }
+        for kinds in [&[ItemKind::File][..], &[ItemKind::Folder], &[ItemKind::File, ItemKind::Folder], &[ItemKind::System(System::RecycleBin)]] {
+            assert!(!desktop_item_entries(kinds).contains(&Some(DeleteForGood)) && !item_entries(kinds).contains(&Some(DeleteForGood)));
+        }
+        assert_eq!(DeleteForGood.offered_as(), Delete);
         assert_eq!(shortcut(ShortcutKey::F2, false, false, false), Some(Some(Rename)));
         assert_eq!(shortcut(ShortcutKey::Letter('X'), true, false, false), Some(Some(Cut)));
         assert_eq!(shortcut(ShortcutKey::Letter('C'), true, false, false), Some(Some(Copy)));

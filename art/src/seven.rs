@@ -468,6 +468,9 @@ pub(crate) const ENTRIES: &[Entry] = &[
     // The warning of Windows 7's "permanently delete these items?" (`delete_seven`): 256 x 256
     // straight RGBA, imageres.dll icon group 84.
     seven("seven/warning-hd", include_bytes!("../assets/seven/warning-hd.rgba")),
+    // One file, one folder deleted for good (the same questions; shell32.dll icon groups 16777, 16715).
+    seven("seven/delete-file-hd", include_bytes!("../assets/seven/delete-file-hd.rgba")),
+    seven("seven/delete-folder-hd", include_bytes!("../assets/seven/delete-folder-hd.rgba")),
     seven("seven/folder-aero-glow", include_bytes!("../assets/seven/folder-aero-glow.rgba")),
     seven("seven/folder-back", include_bytes!("../assets/seven/folder-back.rgba")),
     seven("seven/folder-forward", include_bytes!("../assets/seven/folder-forward.rgba")),

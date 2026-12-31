@@ -179,6 +179,7 @@ fn windows_7_keys_reach_their_commands() {
     want("Alt+Up", f.alt_key_with_mods(Key::Up, Mods::default()), command(Command::Up));
     want("Backspace (Back in 7)", f.key(Key::Other(0x08), Mods::default()), command(Command::Back));
     want("Delete", f.key(Key::Delete, Mods::default()), command(Command::Shared(D::Delete)));
+    want("Shift+Delete", f.key(Key::Delete, Mods { shift: true, ..Mods::default() }), command(Command::Shared(D::DeleteForGood)));
     want("F2", f.key(Key::Other(0x71), Mods::default()), command(Command::Shared(D::Rename)));
     want("Ctrl+C", f.key(Key::Other(0x43), Mods { ctrl: true, ..Mods::default() }), command(Command::Shared(D::Copy)));
     want("Ctrl+Z", f.key(Key::Other(0x5A), Mods { ctrl: true, ..Mods::default() }), command(Command::Undo));

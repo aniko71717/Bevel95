@@ -6,7 +6,8 @@
 //! without Aero showed it; the person, 2026-12-12), the bar's own menu (`bar_menu::BarMenu`: Windows
 //! 7's words, as each look has its own since 2026-12-23) and the volume flyout (`seven_volume_flyout`:
 //! Windows 7 Basic showed the same flyout with a plain frame; the person, 2026-12-16, "never another
-//! look's dress"). Each decision is kept apart so that the tests can show it falls back to main's
+//! look's dress") and a pinned program's start lighting its button (`bar::light_seven_start`: Windows
+//! 7 Basic had it; the person, 2026-12-31). Each decision is kept apart so that the tests can show it falls back to main's
 //! under Basic; every caller passes `aero` as `App::aero_glass()` gives it, never `seven_aero` alone.
 
 use bevel_core::paint::PointerPart;

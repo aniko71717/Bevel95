@@ -166,6 +166,8 @@ pub struct Ended {
     pub pending: Option<MSG>,
     /// The command was chosen by key, so its dialog should show keyboard cues.
     pub keyboard: bool,
+    /// Shift was held as the entry was chosen (`for_good::shift_at_choice`): read once, here.
+    pub shift: bool,
     /// Where the menu was on the screen, and its layout (for a submenu beside an entry).
     pub rect: RECT,
     pub layout: Option<MenuLayout>,
@@ -219,7 +221,7 @@ fn track_in(
     again: Option<Again>, keep: bool, drawing: Option<Drawing>,
 ) -> (Ended, Option<Kept>) {
     let look = &menus_look(look);
-    let nothing = Ended { outcome: Outcome::Cancelled, pending: None, keyboard: false, rect: RECT::default(), layout: None };
+    let nothing = Ended { outcome: Outcome::Cancelled, pending: None, keyboard: false, shift: false, rect: RECT::default(), layout: None };
     let closing = |again: &Option<Again>| {
         if let Some(a) = again {
             close_window(a.close);
@@ -384,6 +386,7 @@ fn track_in(
             DispatchMessageW(&msg);
         }
     };
+    let shift = matches!(outcome, Outcome::Chosen(_)) && crate::for_good::shift_at_choice();
     let ended = TRACKING.with(|t| t.borrow_mut().take()).filter(|_| keep).map(|t| (picture(&t), t.menu));
     // SAFETY: our own window's timer and window (if it still exists).
     let kept = unsafe {
@@ -398,7 +401,7 @@ fn track_in(
         }
     };
     let keyboard = matches!(outcome, Outcome::Chosen(_)) && matches!(msg.message, WM_KEYDOWN | WM_CHAR | WM_SYSCHAR);
-    (Ended { outcome, pending, keyboard, rect: placed, layout: Some(kept_layout) }, kept)
+    (Ended { outcome, pending, keyboard, shift, rect: placed, layout: Some(kept_layout) }, kept)
 }
 
 /// Destroys a menu's window (and forgets its still picture, if it had one).

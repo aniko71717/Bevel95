@@ -87,6 +87,7 @@ impl Command {
                     | DesktopCommand::Copy
                     | DesktopCommand::CreateShortcut
                     | DesktopCommand::Delete
+                    | DesktopCommand::DeleteForGood
                     | DesktopCommand::Rename
                     | DesktopCommand::ItemProperties
                     | DesktopCommand::EmptyRecycleBin
@@ -95,6 +96,15 @@ impl Command {
             ),
             Command::InvertSelection | Command::Restore => true,
             _ => false,
+        }
+    }
+
+    /// This command chosen from a menu with Shift held or not (`DesktopCommand::with_shift`).
+    pub fn with_shift(self, shift: bool) -> Command {
+        match self {
+            Command::Shared(c) => Command::Shared(c.with_shift(shift)),
+            Command::TreeRow(c) => Command::TreeRow(c.with_shift(shift)),
+            other => other,
         }
     }
 
@@ -727,7 +737,7 @@ mod tests {
         for c in others {
             assert!(c.runs_after_menu(gone), "{c:?}");
         }
-        for c in [DesktopCommand::Open, DesktopCommand::Delete, DesktopCommand::Rename, DesktopCommand::Cut, DesktopCommand::ItemProperties] {
+        for c in [DesktopCommand::Open, DesktopCommand::Delete, DesktopCommand::DeleteForGood, DesktopCommand::Rename, DesktopCommand::Cut, DesktopCommand::ItemProperties] {
             assert!(!Command::Shared(c).runs_after_menu(gone), "{c:?}");
             assert!(Command::Shared(c).runs_after_menu(|| true), "{c:?}");
         }

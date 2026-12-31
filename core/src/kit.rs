@@ -368,6 +368,12 @@ pub trait Form {
     fn set_pressed(&mut self, part: Option<Self::Part>);
     /// Underline access keys and draw focus rectangles from now on.
     fn show_keys(&mut self);
+    /// Whether a key held down (Windows' repeats of it) carries nothing out here: a question that must
+    /// be answered by a key pressed afresh (`delete_confirm`). Asked for Enter and Space, and by the
+    /// host for typed letters.
+    fn refuses_held_keys(&self) -> bool {
+        false
+    }
     /// The button Enter carries out (the focused push button, else the default one).
     fn enter(&self) -> Self::Part;
     /// The button Esc carries out.
@@ -564,6 +570,9 @@ impl<P: Copy + Eq + Debug> Controller<P> {
     /// WM_KEYDOWN's lParam). A repeat of a key that closed an open list is ignored.
     pub fn key_with_repeat<F: Form<Part = P>>(&mut self, form: &mut F, key: Key, mods: Mods, repeat: bool) -> Vec<Effect<P>> {
         if repeat && self.list_key == Some(key) {
+            return Vec::new();
+        }
+        if repeat && matches!(key, Key::Enter | Key::Space) && form.refuses_held_keys() {
             return Vec::new();
         }
         self.list_key = None;

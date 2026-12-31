@@ -2028,7 +2028,7 @@ fn bin_told(hwnd: HWND, outcome: recycle::Outcome, verb: bevel_core::folder::bin
 /// number: Windows 95 to 2000 asked "Confirm File Delete" / "Confirm Multiple File Delete", the
 /// same windows as Empty Recycle Bin's), then the items deleted for good by their identity on a
 /// file job's thread. This deletes for good: nothing goes on the Undo list (no original could take
-/// it back). Shift+Del is the same.
+/// it back). Shift+Del is the same (what is here is deleted for good either way).
 fn bin_delete(hwnd: HWND, by_keyboard: bool) {
     let Some((ids, first)) = kit::with::<FolderHost, _>(|h| {
         let sel = h.form.view.selection();
@@ -2087,6 +2087,7 @@ fn ask_empty_of(hwnd: HWND, items: Vec<(String, String)>, by_keyboard: bool) {
         by_keyboard,
         Box::new(move || {
             let owner = hwnd as usize;
+            let since = confirm::asked_so_far();
             file_ops::on_thread_then(
                 "recycle bin empty",
                 move || {
@@ -2103,7 +2104,9 @@ fn ask_empty_of(hwnd: HWND, items: Vec<(String, String)>, by_keyboard: bool) {
                     match answer {
                         recycle::EmptyAnswer::Changed(now) => {
                             kit::scope::<FolderHost, _>(hwnd, || restart_reader(hwnd, StartedBy::LookChange));
-                            ask_empty_of(hwnd, now, false);
+                            if !confirm::came_too_late(since) {
+                                ask_empty_of(hwnd, now, false);
+                            }
                         }
                         // Not read whole at Yes (fifth round, item 1): nothing emptied, and said so.
                         recycle::EmptyAnswer::Unread => {
@@ -4184,9 +4187,9 @@ fn run_tree_command(hwnd: HWND, node: pane::Node, parent: Option<String>, c: D, 
                 reread_soon(parent);
             }
         }
-        D::Delete if node.kind == NodeKind::Folder => {
+        D::Delete | D::DeleteForGood if node.kind == NodeKind::Folder => {
             if let Some(place) = confirm_place(hwnd) {
-                confirm::ask_delete(place, vec![target], by_keyboard);
+                confirm::ask_delete(place, vec![target], by_keyboard, c == D::DeleteForGood);
                 reread_soon(parent);
             }
         }
@@ -4259,7 +4262,7 @@ fn tree_menu(hwnd: HWND) {
             }
         }
         Outcome::Chosen(i) => match entries.get(i).copied().flatten() {
-            Some(c) => tree_command(hwnd, c, ended.keyboard),
+            Some(c) => tree_command(hwnd, c.with_shift(ended.shift), ended.keyboard),
             None => {
                 kit::with::<FolderHost, _>(|h| h.form.menu_row = None);
             }
@@ -4965,7 +4968,7 @@ fn run(hwnd: HWND, command: Command, by_keyboard: bool) {
         let ids = kit::with::<FolderHost, _>(|h| h.form.view.selection().iter().map(|&i| h.form.view.items[i].id.clone()).collect::<Vec<_>>()).unwrap_or_default();
         match command {
             Command::Restore => return bin_restore(hwnd, ids),
-            Command::Shared(D::Delete) => return bin_delete(hwnd, by_keyboard),
+            Command::Shared(D::Delete | D::DeleteForGood) => return bin_delete(hwnd, by_keyboard),
             Command::Shared(D::EmptyRecycleBin) => return bin_empty(hwnd, by_keyboard),
             Command::Shared(D::ItemProperties | D::Open) if !ids.is_empty() => {
                 // Windows' own Properties of each item (the shell's verb on it); the originals'
@@ -5157,9 +5160,9 @@ fn run(hwnd: HWND, command: Command, by_keyboard: bool) {
                     file_ops::create_shortcuts(&selection, into, move |made| select_when_shown(w, tab, made));
                 }
             }
-            D::Delete if offered(D::Delete) => {
+            D::Delete | D::DeleteForGood if offered(c.offered_as()) => {
                 if let Some(place) = confirm_place(hwnd) {
-                    confirm::ask_delete(place, selection, by_keyboard);
+                    confirm::ask_delete(place, selection, by_keyboard, c == D::DeleteForGood);
                 }
             }
             D::Rename if offered(D::Rename) => {
@@ -6509,12 +6512,12 @@ fn to_screen(hwnd: HWND, (x, y): (i32, i32), scale: bevel_core::scale::Scale) ->
 /// the highlighted entry's help.
 fn track_rows(hwnd: HWND, rows: Vec<menus::Row>, at: (i32, i32), above: Option<i32>, titles: &[(usize, RECT)], first: bool) -> menu::Ended {
     let Some((_, look)) = the_look() else {
-        return menu::Ended { outcome: Outcome::Cancelled, pending: None, keyboard: false, rect: RECT::default(), layout: None };
+        return menu::Ended { outcome: Outcome::Cancelled, pending: None, keyboard: false, shift: false, rect: RECT::default(), layout: None };
     };
     let can_paste = file_ops::clipboard_has_files();
     let state = kit::with::<FolderHost, _>(|h| menu_state(h, can_paste));
     let Some(state) = state else {
-        return menu::Ended { outcome: Outcome::Cancelled, pending: None, keyboard: false, rect: RECT::default(), layout: None };
+        return menu::Ended { outcome: Outcome::Cancelled, pending: None, keyboard: false, shift: false, rect: RECT::default(), layout: None };
     };
     let mut m = menus::menu(&rows);
     // Windows 2000 underlined access keys only once a key had been pressed.
@@ -6550,7 +6553,7 @@ fn track_rows(hwnd: HWND, rows: Vec<menus::Row>, at: (i32, i32), above: Option<i
         if let Some(c) = command
             && c.runs_after_menu(|| reselect(&held))
         {
-            run(hwnd, c, end.ended.keyboard);
+            run(hwnd, c.with_shift(end.ended.shift), end.ended.keyboard);
         }
     }
     end.ended
@@ -6715,7 +6718,7 @@ fn item_menu(hwnd: HWND) {
             if let Some(c) = kinds_at(i).map(Command::Shared)
                 && c.runs_after_menu(|| reselect(&held))
             {
-                run(hwnd, c, ended.keyboard);
+                run(hwnd, c.with_shift(ended.shift), ended.keyboard);
             }
         }
         _ => {

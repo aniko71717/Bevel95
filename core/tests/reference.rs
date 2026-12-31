@@ -4602,6 +4602,23 @@ fn desktop_item_cases(out: &mut Vec<Case>, f95: &Fonts, f2k: &Fonts) {
     }
 
     // The confirmation windows: (question, the capture's name, the window's top).
+    // Shift+Del's, for good (`*-renext-shiftdel-*`; 98 hid the file's ending).
+    for era in Era::ALL {
+        let (theme, fonts) = look(era, f95, f2k);
+        let file_name = if era == Era::Win98 { "a" } else { "a.TXT" };
+        for (question, shot, top) in
+            [(Question::FileForGood(file_name.into()), "file", 204), (Question::FolderForGood("x.dat".into()), "folder", 204), (Question::SeveralForGood(2), "several", 220)]
+        {
+            let mut w = ConfirmWindow::new(era, question, true);
+            w.layout(fonts);
+            let (ww, wh) = w.size();
+            let mut fb = Framebuffer::new(ww, wh, 0);
+            w.paint(&mut fb, theme, fonts);
+            let name: &'static str = Box::leak(format!("vm-{}-item-shiftdel-{shot}", era_name(era)).into_boxed_str());
+            let file: &'static str = Box::leak(format!("vm/{}-truecolor-renext-shiftdel-{shot}.png", era_name(era)).into_boxed_str());
+            out.push(Case { name, file, regions: vec![region((0, 0), Rect::new(190, top, ww, wh))], ours: fb, masks: vec![], vga: false });
+        }
+    }
     let windows: [(Question, &str, i32); 6] = [
         (Question::File("Test text".into()), "file", 204),
         (Question::File("Shortcut to Test text".into()), "shortcut", 204),

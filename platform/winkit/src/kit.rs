@@ -214,6 +214,8 @@ struct Host<H: Hosted> {
     resizable: bool,
     /// Windows was asked to say when the pointer leaves the window.
     leave_armed: bool,
+    /// When the window was made (GetTickCount, the messages' own clock): `too_early`.
+    made: u32,
     /// Where the form's top left corner is in the window, and the window's size (1× pixels):
     /// (0, 0) and the form's size, unless an open drop-down list reaches past the form's edges
     /// (`Form::drop_rect`); then the window is that much bigger and shaped by a region to the
@@ -543,6 +545,18 @@ impl<H: Hosted> Host<H> {
                 }
                 return (None, Vec::new());
             }
+            // A question that must be read first: no key pressed before it was there, no second click of
+            // the double click that brought it.
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_KEYDOWN | WM_CHAR | WM_SYSCHAR
+                if form.refuses_held_keys() && {
+                    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::GetDoubleClickTime, WindowsAndMessaging::GetMessageTime};
+                    // SAFETY: plain queries.
+                    let (time, double) = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
+                    too_early(matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK), time, self.made, double)
+                } =>
+            {
+                (Some(0), Vec::new(), false)
+            }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let (x, y) = at(lparam);
                 form.mouse_mods(mods());
@@ -636,6 +650,8 @@ impl<H: Hosted> Host<H> {
             WM_KEYDOWN if wparam == 0x5D && form.field_menu(false).is_some() => (Some(0), vec![Effect::FieldMenuKey], true),
             // Bit 30 of lParam: the key was already down (Windows' repeat of a key held down).
             WM_KEYDOWN => (Some(0), self.ctl.key_with_repeat(form, key_of(wparam as u16), key_mods(), (lparam >> 30) & 1 != 0), true),
+            // A letter still held (Alt with it too) answers no question that wants a fresh key.
+            WM_CHAR | WM_SYSCHAR if (lparam >> 30) & 1 != 0 && form.refuses_held_keys() => (Some(0), Vec::new(), false),
             WM_CHAR => {
                 let effects = char::from_u32(wparam as u32).map(|ch| form.typed(ch)).unwrap_or_default();
                 (Some(0), effects, true)
@@ -2243,6 +2259,8 @@ pub fn open_another<H: Hosted>(
         icons,
         resizable,
         leave_armed: false,
+        // SAFETY: a plain query.
+        made: unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() },
         origin: (0, dy),
         extent: (fw, fh + dy),
         luna: luna.is_some(),
@@ -2642,6 +2660,14 @@ fn key_of(vk: u16) -> Key {
         VK_SHIFT | VK_CONTROL | VK_MENU => Key::Modifier,
         other => Key::Other(other),
     }
+}
+
+/// Whether a key or a press (`click`) of the time `time` came before a person could mean the window
+/// made at `made` (milliseconds, a clock that wraps): older than the window, or a click within the
+/// double-click time after it.
+fn too_early(click: bool, time: u32, made: u32, double: u32) -> bool {
+    let after = time.wrapping_sub(made) as i32;
+    after < 0 || (click && after as u32 <= double)
 }
 
 /// Shift and Ctrl as held now (the mouse's Ctrl+click and Shift+click, and keys with Alt: there
@@ -3120,6 +3146,20 @@ fn keyboard_went_inside(named_child: Option<bool>, still_in_front: bool) -> bool
 #[cfg(test)]
 mod focus_tests {
     use super::keyboard_went_inside;
+
+    /// A question that must be read first (`Form::refuses_held_keys`): a key pressed before its window
+    /// was there, still in the queue, and the second click of a double click answer nothing; a key
+    /// pressed after it does at once. The clock wraps.
+    #[test]
+    fn what_was_done_before_a_question_showed_never_answers_it() {
+        use super::too_early;
+        for made in [10_000u32, 5, u32::MAX - 100] {
+            let at = |ms: i32| made.wrapping_add(ms as u32);
+            assert!(too_early(false, at(-1), made, 500) && too_early(true, at(-300), made, 500));
+            assert!(!too_early(false, made, made, 500) && !too_early(false, at(40), made, 500));
+            assert!(too_early(true, at(0), made, 500) && too_early(true, at(500), made, 500) && !too_early(true, at(501), made, 500));
+        }
+    }
 
     #[test]
     fn the_field_lets_go_when_the_keyboard_goes_into_the_window() {

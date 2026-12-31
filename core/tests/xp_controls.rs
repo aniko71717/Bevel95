@@ -278,6 +278,10 @@ fn goldens() -> Vec<(String, Framebuffer)> {
         v.push(("winxp-controls-delete-file".into(), delete(Question::File("New Text Document".into()), false)));
         v.push(("winxp-controls-delete-folder-bin-full".into(), delete(Question::Folder("New Folder".into()), true)));
         v.push(("winxp-controls-delete-for-good".into(), delete(Question::EmptyOne("New Text Document".into()), true)));
+        // Shift+Delete, the names of the Windows XP PC's own captures (2026-12-31).
+        v.push(("winxp-controls-shift-delete-file".into(), delete(Question::FileForGood("Notes".into()), true)));
+        v.push(("winxp-controls-shift-delete-folder".into(), delete(Question::FolderForGood("Archive".into()), true)));
+        v.push(("winxp-controls-shift-delete-several".into(), delete(Question::SeveralForGood(4), true)));
     }
     // XP's message pictures in Hearts' "play again" and Add/Remove Programs' question (pull request
     // #33): PROVISIONAL, no capture of XP's own (added 2026-12-08 so that they are watched).

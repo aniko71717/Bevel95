@@ -1330,7 +1330,8 @@ types"; the same in all three unless said):
   13 + 8 tall; after No 13 + 4 tall, top = label box top - 1, the text 2 lower. 2000's box after
   No (two lines again) stood 4 pixels lower than a freshly opened one (not copied). Esc then
   closes it with the old name; Yes renames.
-- Shift+Del, captured for later (`*-renext-shiftdel-*`, answered No): file "Confirm File Delete"
+- Shift+Del, built 2026-12-31 (`*-renext-shiftdel-*`, answered No; compared by `cargo compare-refs`,
+  `vm-*-item-shiftdel-*`, 0 pixels; XP and later under "Deleting for good" at the end): file "Confirm File Delete"
   ("Are you sure you want to delete 'a.TXT'?"), folder "Confirm Folder Delete" ("Are you sure you
   want to remove the folder 'x.dat' and all its contents?", 2000 wrapped after "its"), two items
   "Confirm Multiple File Delete" ("Are you sure you want to delete these 2 items?"); all with the
@@ -3796,3 +3797,16 @@ Rover (presumed `srchasst\chars\rover.acs`): 80 x 80, 110 ms a frame in the supp
 - **Delete** (client): one item 480 x 210, several 480 x 79; the question at (60, 12), the name at (190, 38), lines 15
   apart, the picture 120 px at (62, 37), the small one 38 px at (11, 10) (PROVISIONAL: Windows stretched it to about 37 x 39);
   Yes and No 87 x 24 at x 276 and 377, y 173 or 42.
+
+## Deleting for good (Shift+Delete) in every look (XP and Vista read off their Reference PCs 2026-12-31)
+
+Yes has the focus and is the default button in all six, for a file, a folder and several items.
+
+- **95, 98, 2000, XP**: "Confirm File Delete", "Are you sure you want to delete 'x'?"; "Confirm Folder Delete", "Are you sure
+  you want to remove the folder 'x' and all its contents?"; "Confirm Multiple File Delete", "Are you sure you want to delete
+  these N items?"; the picture with the red "!"; the delete windows' three layouts, XP's 7 rows taller for its caption (419 x
+  140, 159, 142: about 200 pixels differ, the focus dots and the access keys' lines of a window opened by a key and a few of the picture).
+- **Vista and 7**: "Delete File", "Are you sure you want to permanently delete this file?"; "Delete Folder", "... this
+  folder?"; "Delete Multiple Items", "... these N items?"; the small picture a sheet or a folder with a red cross (several: the
+  warning sign); all else as the questions before the Recycle Bin. Vista's windows are 7's, two rows less high (Vista Basic's
+  caption). Ours differ from both in the letters (Tahoma for Segoe UI at size 1) and the pictures' edges only.

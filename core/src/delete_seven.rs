@@ -3,12 +3,12 @@
 //! prompt is using windows classic delete prompt". Measured on the Windows 7 Reference PC
 //! (2026-12-30: one file, one folder, four items, to the Recycle Bin and for good): the client is
 //! 480 x 210 for one item (its picture 120 pixels large, its name and facts in lines 15 apart) and
-//! 480 x 79 for several; the buttons 87 x 24.
+//! 480 x 79 for several; the buttons 87 x 24. Vista's questions are the same windows (its Reference PC,
+//! 2026-12-31: words, places, sizes, Yes focused); under the Vista style those for good are asked here
+//! (`confirm`), the others still in the shared window (Vista's own Recycle Bin picture is not here).
 //!
 //! PROVISIONAL: the small picture 38 x 38 where Windows stretched its 32-pixel one to about 37 x 39;
-//! the words for one item deleted for good whose kind is not known (`Question::EmptyOne`). Shift+Delete
-//! (Windows 7 asked "Are you sure you want to permanently delete this file?") is not built: Bevel95
-//! never deletes a file for good but by emptying the Recycle Bin.
+//! the words for one item of the Recycle Bin, whose kind is not known (`Question::EmptyOne`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,6 +21,9 @@ use crate::text::Font;
 
 /// 256 x 256 straight RGBA each. The warning.
 const WARNING_PIC: Pic = pic_exactly::<MASTER>("seven/warning-hd", Look::Win7);
+/// A file, a folder with the red cross.
+const FILE_GONE_PIC: Pic = pic_exactly::<MASTER>("seven/delete-file-hd", Look::Win7);
+const FOLDER_GONE_PIC: Pic = pic_exactly::<MASTER>("seven/delete-folder-hd", Look::Win7);
 /// The full Recycle Bin is the sixth, the empty one the seventh (`folder::seven::places`).
 const PLACES: Pic = pic_exactly::<{ 8 * MASTER }>("seven/folder-places-hd", Look::Win7);
 /// A folder, a text document, any document, a picture (`folder::seven::large`).
@@ -29,13 +32,15 @@ const MASTER: usize = 256 * 256 * 4;
 
 const BIN: usize = 0;
 const WARNING: usize = 1;
-const FILE_PICTURE: usize = 2;
+const FILE_GONE: usize = 2;
+const FOLDER_GONE: usize = 3;
+const FILE_PICTURE: usize = 4;
 
 thread_local! {
     static DRAWN: RefCell<HashMap<(usize, i32), Arc<Icon>>> = RefCell::new(HashMap::new());
 }
 
-/// Picture `index` (`BIN`, `WARNING`, `FILE_PICTURE` and on) at `side` screen pixels.
+/// Picture `index` (`BIN`, `WARNING`, `FILE_GONE`, `FOLDER_GONE`, `FILE_PICTURE` and on) at `side` screen pixels.
 fn stock(index: usize, side: i32) -> Arc<Icon> {
     DRAWN.with(|d| {
         d.borrow_mut()
@@ -44,6 +49,8 @@ fn stock(index: usize, side: i32) -> Arc<Icon> {
                 let (bytes, n) = match index {
                     BIN => (PLACES.bytes(), 5),
                     WARNING => (WARNING_PIC.bytes(), 0),
+                    FILE_GONE => (FILE_GONE_PIC.bytes(), 0),
+                    FOLDER_GONE => (FOLDER_GONE_PIC.bytes(), 0),
                     k => (FILES.bytes(), k - FILE_PICTURE),
                 };
                 Arc::new(reduced(&bytes[n * MASTER..(n + 1) * MASTER], side))
@@ -107,13 +114,14 @@ impl Details {
 
 /// Whether Windows 7 had a question of its own for it (the others keep the shared window).
 pub fn has(question: &Question) -> bool {
-    matches!(question, Question::File(_) | Question::Folder(_) | Question::Several(_) | Question::EmptyOne(_) | Question::EmptySeveral(_))
+    question.for_good()
+        || matches!(question, Question::File(_) | Question::Folder(_) | Question::Several(_) | Question::EmptyOne(_) | Question::EmptySeveral(_))
 }
 
 pub fn title(question: &Question) -> &'static str {
     match question {
-        Question::Folder(_) => "Delete Folder",
-        Question::Several(_) | Question::EmptySeveral(_) => "Delete Multiple Items",
+        Question::Folder(_) | Question::FolderForGood(_) => "Delete Folder",
+        Question::Several(_) | Question::SeveralForGood(_) | Question::EmptySeveral(_) => "Delete Multiple Items",
         _ => "Delete File",
     }
 }
@@ -124,7 +132,9 @@ pub fn text(question: &Question) -> String {
         Question::File(_) => "Are you sure you want to move this file to the Recycle Bin?".into(),
         Question::Folder(_) => "Are you sure you want to move this folder to the Recycle Bin?".into(),
         Question::Several(n) => format!("Are you sure you want to move these {n} items to the Recycle Bin?"),
-        Question::EmptySeveral(n) => format!("Are you sure you want to permanently delete these {n} items?"),
+        Question::FileForGood(_) => "Are you sure you want to permanently delete this file?".into(),
+        Question::FolderForGood(_) => "Are you sure you want to permanently delete this folder?".into(),
+        Question::EmptySeveral(n) | Question::SeveralForGood(n) => format!("Are you sure you want to permanently delete these {n} items?"),
         Question::EmptyOne(name) => format!("Are you sure you want to permanently delete '{name}'?"),
         other => other.text(),
     }
@@ -140,7 +150,7 @@ const NAME: (i32, i32) = (190, 38);
 const RIGHT: i32 = 14;
 
 fn one_item(question: &Question) -> bool {
-    matches!(question, Question::File(_) | Question::Folder(_))
+    matches!(question, Question::File(_) | Question::Folder(_) | Question::FileForGood(_) | Question::FolderForGood(_))
 }
 
 /// The question's own lines (a long name in it wraps).
@@ -183,17 +193,22 @@ pub fn has_own_picture(path: &str) -> bool {
 /// Paints the client (not the buttons) into the classic window's picture.
 pub fn paint(fb: &mut Framebuffer, font: &Font, question: &Question, details: &Details, ink: u32) {
     let (x, y) = IN;
-    let small = if matches!(question, Question::EmptyOne(_) | Question::EmptySeveral(_)) { WARNING } else { BIN };
+    let small = match question {
+        Question::EmptyOne(_) | Question::EmptySeveral(_) | Question::SeveralForGood(_) => WARNING,
+        Question::FileForGood(_) => FILE_GONE,
+        Question::FolderForGood(_) => FOLDER_GONE,
+        _ => BIN,
+    };
     crate::kit_letters::stock_picture(fb, Rect::new(x + 11, y + 10, 38, 38), small, stock);
     for (n, line) in asked(question, font).iter().enumerate() {
         font.draw(fb, x + TEXT.0, y + TEXT.1 + LINE * n as i32, line, ink);
     }
-    let (Question::File(name) | Question::Folder(name)) = question else { return };
+    let (Question::File(name) | Question::Folder(name) | Question::FileForGood(name) | Question::FolderForGood(name)) = question else { return };
     let room = Rect::new(x + 62, y + 37, 120, 120);
     match &details.picture {
         Some(pic) => own_picture(fb, room, pic),
         None => {
-            let k = if matches!(question, Question::Folder(_)) { 0 } else { details.kind };
+            let k = if matches!(question, Question::Folder(_) | Question::FolderForGood(_)) { 0 } else { details.kind };
             crate::kit_letters::stock_picture(fb, room, FILE_PICTURE + k, stock);
         }
     }
@@ -238,6 +253,15 @@ mod tests {
         let four = Question::Several(4);
         assert_eq!((title(&four), text(&four).as_str()), ("Delete Multiple Items", "Are you sure you want to move these 4 items to the Recycle Bin?"));
         assert_eq!(text(&Question::EmptySeveral(4)), "Are you sure you want to permanently delete these 4 items?");
+        // Deleted for good (Shift+Delete), Windows 7's and Vista's alike, in the same windows.
+        for (q, like, t, words) in [
+            (Question::FileForGood("Notes".into()), &file, "Delete File", "Are you sure you want to permanently delete this file?"),
+            (Question::FolderForGood("Archive".into()), &folder, "Delete Folder", "Are you sure you want to permanently delete this folder?"),
+            (Question::SeveralForGood(4), &four, "Delete Multiple Items", "Are you sure you want to permanently delete these 4 items?"),
+        ] {
+            assert!(has(&q));
+            assert_eq!((title(&q), text(&q).as_str(), size(&q, 0), button(&q, 0, false)), (t, words, size(like, 0), button(like, 0, false)));
+        }
         assert!(!has(&Question::KeepSize) && !has(&Question::MailForever) && !has(&Question::RemoveFromBand("x".into())));
         // The whole windows there: 496 x 248 and 496 x 117.
         let outer = |q: &Question| crate::aero_controls::outer(size(q, 0));

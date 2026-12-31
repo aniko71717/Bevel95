@@ -41,6 +41,7 @@ pub mod file_ops;
 pub mod file_props;
 pub mod file_window;
 pub mod font;
+pub mod for_good;
 pub mod help;
 pub mod icon;
 pub mod change_watch;

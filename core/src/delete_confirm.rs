@@ -27,6 +27,13 @@ pub enum Question {
     Folder(String),
     /// Several items to the Recycle Bin.
     Several(usize),
+    /// One file or shortcut deleted for good, past the Recycle Bin (Shift+Delete, or a drive that has
+    /// no Recycle Bin): each Windows' own words (`*-renext-shiftdel-*`; XP and Vista 2026-12-31).
+    FileForGood(String),
+    /// One folder deleted for good.
+    FolderForGood(String),
+    /// Several items deleted for good.
+    SeveralForGood(usize),
     /// Emptying a Recycle Bin that holds this one item: deleted for good.
     EmptyOne(String),
     /// Emptying a Recycle Bin that holds this many items.
@@ -61,9 +68,9 @@ pub enum Question {
 impl Question {
     pub fn title(&self) -> &'static str {
         match self {
-            Question::File(_) | Question::EmptyOne(_) | Question::RemoveFromBand(_) => "Confirm File Delete",
-            Question::Folder(_) => "Confirm Folder Delete",
-            Question::Several(_) | Question::EmptySeveral(_) => "Confirm Multiple File Delete",
+            Question::File(_) | Question::FileForGood(_) | Question::EmptyOne(_) | Question::RemoveFromBand(_) => "Confirm File Delete",
+            Question::Folder(_) | Question::FolderForGood(_) => "Confirm Folder Delete",
+            Question::Several(_) | Question::SeveralForGood(_) | Question::EmptySeveral(_) => "Confirm Multiple File Delete",
             Question::KeepSize | Question::TakeOff(..) | Question::TakeOffSeveral(..) => crate::about::NAME,
             Question::CloseWindow => "Microsoft Internet Explorer",
             Question::MailForever => "Outlook Express",
@@ -80,8 +87,9 @@ impl Question {
                 )
             }
             Question::Several(n) => format!("Are you sure you want to send these {n} items to the Recycle Bin?"),
-            Question::EmptyOne(name) => format!("Are you sure you want to delete '{name}'?"),
-            Question::EmptySeveral(n) => format!("Are you sure you want to delete these {n} items?"),
+            Question::EmptyOne(name) | Question::FileForGood(name) => format!("Are you sure you want to delete '{name}'?"),
+            Question::FolderForGood(name) => format!("Are you sure you want to remove the folder '{name}' and all its contents?"),
+            Question::EmptySeveral(n) | Question::SeveralForGood(n) => format!("Are you sure you want to delete these {n} items?"),
             Question::RemoveFromBand(name) => format!("Are you sure you want to remove '{name}' from Quick Launch?"),
             Question::KeepSize => {
                 "A size between whole numbers is not as sharp as a whole size. Do you want to keep this size?".into()
@@ -101,6 +109,11 @@ impl Question {
         matches!(self.picture(), Some(0..=2))
     }
 
+    /// Whether it asks about items deleted for good, past the Recycle Bin.
+    pub fn for_good(&self) -> bool {
+        matches!(self, Question::FileForGood(_) | Question::FolderForGood(_) | Question::SeveralForGood(_))
+    }
+
     /// Which of the four pictures (`icons.rgb`, left to right): to the Recycle Bin a file, a
     /// folder, several; deleted for good. None: the look's warning picture (`icons::WARNING`).
     fn picture(&self) -> Option<usize> {
@@ -108,7 +121,11 @@ impl Question {
             Question::File(_) | Question::RemoveFromBand(_) => Some(0),
             Question::Folder(_) => Some(1),
             Question::Several(_) => Some(2),
-            Question::EmptyOne(_) | Question::EmptySeveral(_) => Some(3),
+            Question::EmptyOne(_)
+            | Question::EmptySeveral(_)
+            | Question::FileForGood(_)
+            | Question::FolderForGood(_)
+            | Question::SeveralForGood(_) => Some(3),
             Question::KeepSize | Question::CloseWindow | Question::MailForever | Question::TakeOff(..) | Question::TakeOffSeveral(..) => None,
         }
     }
@@ -116,6 +133,7 @@ impl Question {
     fn layout(&self) -> &'static Layout {
         match self {
             Question::File(_)
+            | Question::FileForGood(_)
             | Question::EmptyOne(_)
             | Question::RemoveFromBand(_)
             | Question::KeepSize
@@ -123,10 +141,19 @@ impl Question {
             | Question::MailForever
             | Question::TakeOff(..)
             | Question::TakeOffSeveral(..) => &ONE,
-            Question::Folder(_) => &FOLDER,
-            Question::Several(_) | Question::EmptySeveral(_) => &SEVERAL,
+            Question::Folder(_) | Question::FolderForGood(_) => &FOLDER,
+            Question::Several(_) | Question::SeveralForGood(_) | Question::EmptySeveral(_) => &SEVERAL,
         }
     }
+}
+
+/// The look's message when an item was gone or changed between the question about deleting it for good
+/// and Yes, or cannot be named to Windows for certain: nothing was deleted (title, text). In the
+/// pattern of the looks' file errors, Bevel95's own words (PROVISIONAL: Windows did not look again).
+pub fn nothing_deleted(era: Era, several: bool) -> (&'static str, String) {
+    let what = if several { "An item is" } else { "The item is" };
+    let (title, gap) = if era == Era::Win2000 { ("Error Deleting File or Folder", " ") } else { ("Error Deleting File", "  ") };
+    (title, format!("Cannot delete file:{gap}{what} no longer the same as when you were asked, or its name cannot be used.{gap}Nothing was deleted."))
 }
 
 /// One of Explorer's three dialog templates, in window pixels (frame included).
@@ -373,6 +400,11 @@ impl Form for ConfirmWindow {
     fn show_keys(&mut self) {
         self.keys = true;
     }
+    /// Yes is the default, as in every Windows: a key still held from choosing Delete, or from the
+    /// question before, must never answer this one.
+    fn refuses_held_keys(&self) -> bool {
+        true
+    }
     fn enter(&self) -> Part {
         self.focus
     }
@@ -459,6 +491,15 @@ mod tests {
         assert_eq!(Question::EmptyOne("x".into()).title(), "Confirm File Delete");
         assert_eq!(Question::EmptyOne("x".into()).text(), "Are you sure you want to delete 'x'?");
         assert_eq!(Question::EmptySeveral(3).text(), "Are you sure you want to delete these 3 items?");
+        // Deleted for good (Shift+Delete), as 95, 98, 2000 and XP asked it: the picture with the red "!".
+        for (q, title, text) in [
+            (Question::FileForGood("a.TXT".into()), "Confirm File Delete", "Are you sure you want to delete 'a.TXT'?"),
+            (Question::FolderForGood("x".into()), "Confirm Folder Delete", "Are you sure you want to remove the folder 'x' and all its contents?"),
+            (Question::SeveralForGood(2), "Confirm Multiple File Delete", "Are you sure you want to delete these 2 items?"),
+        ] {
+            assert_eq!((q.title(), q.text().as_str(), q.picture()), (title, text, Some(3)));
+            assert!(q.for_good() && !q.to_bin());
+        }
         // Delete on a Quick Launch icon of Bevel95's own: the one-file window, the icon's name in it.
         let q = Question::RemoveFromBand("Show Desktop".into());
         assert_eq!(q.title(), "Confirm File Delete");
@@ -483,6 +524,26 @@ mod tests {
             w.key(Key::Right, Mods::default());
             assert_eq!(w.enter(), Part::No);
             assert_eq!(w.keys, era != Era::Win2000, "2000 underlines once a key was used");
+        }
+    }
+
+    /// A key held down (Windows' repeats of it) never answers a question, in any look's frame; the same
+    /// key pressed afresh does. Every Windows had Yes as the default of these windows, so the Enter that
+    /// chose Delete in a menu, still held, would delete before the question was read.
+    #[test]
+    fn a_key_still_held_never_answers_the_question() {
+        use crate::kit::Controller;
+        use crate::seven::framed::SevenFramed;
+        for q in [Question::FileForGood("a".into()), Question::File("a".into())] {
+            let mut w = SevenFramed::new(ConfirmWindow::new(Era::Win98, q, true), None);
+            let mut c = Controller::default();
+            for key in [Key::Enter, Key::Space] {
+                for _ in 0..20 {
+                    assert!(c.key_with_repeat(&mut w, key, Mods::default(), true).is_empty(), "{key:?} held");
+                }
+                assert_eq!(c.key_with_repeat(&mut w, key, Mods::default(), false), vec![Effect::Activate(Part::Yes)]);
+            }
+            assert!(w.refuses_held_keys(), "the frame passes it on (the host asks it for letters)");
         }
     }
 

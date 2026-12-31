@@ -61,6 +61,7 @@ fn window<H: Hosted>(hosted: H, look: Look, extent: (i32, i32)) -> Host<H> {
         icons: [null_mut(); 2],
         resizable: true,
         leave_armed: false,
+        made: 0,
         origin: (0, 0),
         extent,
         luna: false,
