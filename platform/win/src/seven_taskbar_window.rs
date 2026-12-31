@@ -12,7 +12,7 @@ use windows_sys::Win32::Foundation::HWND;
 use crate::bar::with_app;
 use crate::kit::{self, Hosted};
 use crate::log::log;
-use crate::util::take_focus;
+use crate::util::come_forward;
 
 pub struct SevenTaskbarHost {
     form: SevenTaskbarWindow,
@@ -83,7 +83,7 @@ fn apply() {
 /// Reference PC showed it (0, 263 on 1024 x 768: its foot 5 above the bar).
 pub fn open() {
     if let Some(hwnd) = kit::hwnd::<SevenTaskbarHost>() {
-        take_focus(hwnd);
+        come_forward(hwnd);
         return;
     }
     let Some((options, peek, color, aero)) = with_app(|app| (app.options, app.seven_peek, app.seven_color, app.aero_glass())) else {

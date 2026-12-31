@@ -1321,6 +1321,7 @@ impl DisplayProperties {
                         b'l' => Some(c.light),
                         _ => None,
                     });
+                    dialog::option_inside(fb, c, r.x + 1, r.y, on, !held(part));
                     // The words 18 in (the Reference PC).
                     let (tx, ty) = (r.x + 18, r.y);
                     font.draw_label(fb, (tx, ty), label, i32::MAX, c.text, keys);

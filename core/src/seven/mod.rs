@@ -697,11 +697,12 @@ pub(crate) const fn language_ink_place(_dpi: Dpi) -> (i32, i32) {
 
 /// The first row of the font's cell with ink in any of `text`'s letters.
 pub(crate) fn ink_top(font: &Font, text: &str) -> i32 {
-    let first = |ch| {
-        let g = font.glyph(ch);
-        (0..font.height).find(|&row| (0..g.ink_w).any(|c| g.ink[(row * g.ink_w + c) as usize]))
-    };
-    text.chars().filter_map(first).min().unwrap_or(0)
+    let mut top: Option<i32> = None;
+    font.each_glyph(text, |g| {
+        let first = (0..font.height).find(|&row| (0..g.ink_w).any(|c| g.ink[(row * g.ink_w + c) as usize]));
+        top = top.into_iter().chain(first).min();
+    });
+    top.unwrap_or(0)
 }
 
 /// The left column of a line of letters `ink_w` wide, centred in the clock's space (the odd
@@ -719,14 +720,13 @@ pub fn clock_space_for(font: &Font, time: &str, date: &str) -> i32 {
 /// Where a line's ink starts relative to the pen, and how wide it is.
 pub fn ink(font: &Font, text: &str) -> (i32, i32) {
     let (mut pen, mut left, mut right) = (0, i32::MAX, i32::MIN);
-    for ch in crate::text::bidi::visual(text).chars() {
-        let g = font.glyph(ch);
+    font.each_glyph(text, |g| {
         if g.ink_w > 0 {
             left = left.min(pen + g.ink_x);
             right = right.max(pen + g.ink_x + g.ink_w);
         }
         pen += g.advance;
-    }
+    });
     if left > right { (0, 0) } else { (left, right - left) }
 }
 

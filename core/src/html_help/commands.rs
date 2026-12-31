@@ -250,12 +250,13 @@ impl CommandDialog {
                 b'l' => Some(c.light),
                 _ => None,
             });
-            if checked {
+            if checked && c.captions.is_none() {
                 // The mark itself is button text black, even on 2000's charcoal bevel.
                 for (dy, (dx, w)) in [(5, 2), (4, 4), (4, 4), (5, 2)].into_iter().enumerate() {
                     fb.hline(x + dx, y + 4 + dy as i32, w, c.text);
                 }
             }
+            dialog::option_inside(fb, c, x, y, checked, !pressed);
         }
         let label = self.label(part);
         // MSHTML positions each LABEL independently of its INPUT.
@@ -279,7 +280,7 @@ impl CommandDialog {
         let mut bevel = *c;
         bevel.light = c.face;
         let inner = dialog::well(fb, r, &bevel);
-        let mut strip = Framebuffer::new(inner.w - 2, font.height, rgb(0xffffff));
+        let mut strip = Framebuffer::new(inner.w - 2, font.height, c.window);
         let (mut x, selected) = (-self.scroll, self.selection());
         for (i, ch) in self.query.char_indices() {
             let selected = self.focus == Part::Query && selected.contains(&i);
@@ -293,12 +294,12 @@ impl CommandDialog {
                 x,
                 0,
                 ch.encode_utf8(&mut bytes),
-                if selected { c.menu_highlight_text } else { c.text },
+                if selected { c.menu_highlight_text } else { c.window_text },
             );
             x += width;
         }
         if self.active && self.blink && self.focus == Part::Query {
-            strip.vline(font.measure(&self.query[..self.caret]) - self.scroll, 0, font.height, c.text);
+            strip.vline(font.measure(&self.query[..self.caret]) - self.scroll, 0, font.height, c.window_text);
         }
         fb.blit(&strip, inner.x + 1, inner.y + 1);
     }

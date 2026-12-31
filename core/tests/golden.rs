@@ -29,6 +29,7 @@ use bevel_core::properties;
 use bevel_core::window_icons::{self, ClassicWindow};
 use bevel_core::{icons, start};
 
+mod odd_scheme;
 mod translated;
 
 const WIDTH: i32 = 640;
@@ -2319,12 +2320,14 @@ struct Scene {
     image: Framebuffer,
 }
 
-fn scenes() -> Vec<Scene> {
+/// The 95, 98 and 2000 looks' scenes in True Color, in the colours of the themes given (the looks' own
+/// for the golden pictures; `odd_scheme` draws them in a made-up colour scheme).
+fn classic_scenes(w95: &Theme, w98: &Theme, w2000: &Theme) -> Vec<Scene> {
     let mut out = Vec::new();
     let looks = [
-        (&WIN95, Era::Win95, "Windows 95"),
-        (&WIN98, Era::Win98, "Windows 98"),
-        (&WIN2000, Era::Win2000, "Windows 2000"),
+        (w95, Era::Win95, "Windows 95"),
+        (w98, Era::Win98, "Windows 98"),
+        (w2000, Era::Win2000, "Windows 2000"),
     ];
     for (theme, era, section) in looks {
         let (regular, bold) = (load_font(theme, false), load_font(theme, true));
@@ -2918,7 +2921,7 @@ fn scenes() -> Vec<Scene> {
         }
     }
     // Windows 98's and 2000's folder windows: Explorer's toolbar and address bar.
-    for (era, theme, section) in [(Era::Win98, &WIN98, "Windows 98"), (Era::Win2000, &WIN2000, "Windows 2000")] {
+    for (era, theme, section) in [(Era::Win98, w98, "Windows 98"), (Era::Win2000, w2000, "Windows 2000")] {
         let (regular, bold) = (load_font(theme, false), load_font(theme, true));
         let fonts = Fonts { regular: &regular, bold: &bold };
         let prefix = if era == Era::Win98 { "win98" } else { "win2000" };
@@ -2930,7 +2933,7 @@ fn scenes() -> Vec<Scene> {
         }
     }
     // Explorer: the tree of all folders beside the icons, in each look.
-    for (era, theme, section) in [(Era::Win95, &WIN95, "Windows 95"), (Era::Win98, &WIN98, "Windows 98"), (Era::Win2000, &WIN2000, "Windows 2000")] {
+    for (era, theme, section) in [(Era::Win95, w95, "Windows 95"), (Era::Win98, w98, "Windows 98"), (Era::Win2000, w2000, "Windows 2000")] {
         let (regular, bold) = (load_font(theme, false), load_font(theme, true));
         let fonts = Fonts { regular: &regular, bold: &bold };
         let caption = "Explorer: the tree of all folders opened down to a folder (selected, the tree has the keyboard), its icons beside it";
@@ -2938,7 +2941,7 @@ fn scenes() -> Vec<Scene> {
     }
     // Tabs in folder windows (Bevel95's own, brief 110): each place with the X at the row's end,
     // the X on the tab in front, and (98) a row longer than its window.
-    for (era, theme, section) in [(Era::Win95, &WIN95, "Windows 95"), (Era::Win98, &WIN98, "Windows 98"), (Era::Win2000, &WIN2000, "Windows 2000")] {
+    for (era, theme, section) in [(Era::Win95, w95, "Windows 95"), (Era::Win98, w98, "Windows 98"), (Era::Win2000, w2000, "Windows 2000")] {
         use bevel_core::folder::tabs::{CloseAt, Place};
         let (regular, bold) = (load_font(theme, false), load_font(theme, true));
         let fonts = Fonts { regular: &regular, bold: &bold };
@@ -2967,12 +2970,12 @@ fn scenes() -> Vec<Scene> {
             ("folder-menu", "A folder window's File menu with a file selected: the status bar shows the highlighted entry's help text"),
             ("folder-hidden", "A folder with a hidden folder and a hidden file among plain ones, Windows set to show hidden items: their pictures faded as a cut item's (provisional); one protected system file still left out (plus 1 hidden)"),
         ] {
-            out.push(Scene { section: "Windows 95", name: format!("win95-{state}"), caption, image: folder_scene(&fonts, state) });
+            out.push(Scene { section: "Windows 95", name: format!("win95-{state}"), caption, image: folder_scene(w95, &fonts, state) });
         }
     }
     // Folder views in each look: Details sorted by size, reversed, a file selected; List and Small
     // Icons of the same folder.
-    for (era, theme, section) in [(Era::Win95, &WIN95, "Windows 95"), (Era::Win98, &WIN98, "Windows 98"), (Era::Win2000, &WIN2000, "Windows 2000")] {
+    for (era, theme, section) in [(Era::Win95, w95, "Windows 95"), (Era::Win98, w98, "Windows 98"), (Era::Win2000, w2000, "Windows 2000")] {
         let (regular, bold) = (load_font(theme, false), load_font(theme, true));
         let fonts = Fonts { regular: &regular, bold: &bold };
         for (mode, state, caption) in [
@@ -2992,7 +2995,7 @@ fn scenes() -> Vec<Scene> {
         }
     }
     // Brief 103: Arrange Icons and Line up Icons in folder windows, each look.
-    for (era, theme, section) in [(Era::Win95, &WIN95, "Windows 95"), (Era::Win98, &WIN98, "Windows 98"), (Era::Win2000, &WIN2000, "Windows 2000")] {
+    for (era, theme, section) in [(Era::Win95, w95, "Windows 95"), (Era::Win98, w98, "Windows 98"), (Era::Win2000, w2000, "Windows 2000")] {
         let (regular, bold) = (load_font(theme, false), load_font(theme, true));
         let fonts = Fonts { regular: &regular, bold: &bold };
         for (mc, which, state, caption) in [
@@ -3004,7 +3007,7 @@ fn scenes() -> Vec<Scene> {
         }
     }
     // The web view panel of 98's and 2000's folder windows.
-    for (era, theme, section) in [(Era::Win98, &WIN98, "Windows 98"), (Era::Win2000, &WIN2000, "Windows 2000")] {
+    for (era, theme, section) in [(Era::Win98, w98, "Windows 98"), (Era::Win2000, w2000, "Windows 2000")] {
         let (regular, bold) = (load_font(theme, false), load_font(theme, true));
         let fonts = Fonts { regular: &regular, bold: &bold };
         for (state, caption) in [
@@ -3016,7 +3019,7 @@ fn scenes() -> Vec<Scene> {
         }
     }
     // The Recycle Bin's window (2026-12-05), each look.
-    for (era, theme, section) in [(Era::Win95, &WIN95, "Windows 95"), (Era::Win98, &WIN98, "Windows 98"), (Era::Win2000, &WIN2000, "Windows 2000")] {
+    for (era, theme, section) in [(Era::Win95, w95, "Windows 95"), (Era::Win98, w98, "Windows 98"), (Era::Win2000, w2000, "Windows 2000")] {
         let (regular, bold) = (load_font(theme, false), load_font(theme, true));
         let fonts = Fonts { regular: &regular, bold: &bold };
         let mut states = vec![
@@ -3044,11 +3047,11 @@ fn scenes() -> Vec<Scene> {
         let mut w = FolderOptions::new(Choice::default(), true);
         w.press(Some(P::Classic), 0, 0);
         let mut fb = Framebuffer::new(w.size().0, w.size().1, 0);
-        w.paint(&mut fb, &WIN2000, &fonts);
+        w.paint(&mut fb, w2000, &fonts);
         out.push(Scene { section: "Windows 2000", name: "win2000-folder-options".into(), caption: "Folder Options (Tools menu): Web View and Browse Folders, classic folders just chosen", image: fb });
     }
     // The Properties window of files and folders (2026-12-06), each look.
-    for (era, theme, section) in [(Era::Win95, &WIN95, "Windows 95"), (Era::Win98, &WIN98, "Windows 98"), (Era::Win2000, &WIN2000, "Windows 2000")] {
+    for (era, theme, section) in [(Era::Win95, w95, "Windows 95"), (Era::Win98, w98, "Windows 98"), (Era::Win2000, w2000, "Windows 2000")] {
         let (regular, bold) = (load_font(theme, false), load_font(theme, true));
         let fonts = Fonts { regular: &regular, bold: &bold };
         for (state, caption) in [
@@ -3060,6 +3063,11 @@ fn scenes() -> Vec<Scene> {
             out.push(Scene { section, name: format!("{}-{state}", era_prefix(era)), caption, image: file_props_scene(theme, era, &fonts, state) });
         }
     }
+    out
+}
+
+fn scenes() -> Vec<Scene> {
+    let mut out = classic_scenes(&WIN95, &WIN98, &WIN2000);
     out.extend(xp_scenes());
     out.extend(sixteen_color_scenes());
     out.extend(reduced_color_scenes(Depth::TwoFiftySix));
@@ -7247,7 +7255,7 @@ fn own_programs_scene(theme: &Theme, era: Era, fonts: &Fonts) -> Framebuffer {
 
 /// Windows 95's folder windows: My Computer, a folder of files (test pictures) and one with its File
 /// menu open, on the look's desktop.
-fn folder_scene(fonts: &Fonts, which: &str) -> Framebuffer {
+fn folder_scene(theme: &Theme, fonts: &Fonts, which: &str) -> Framebuffer {
     use bevel_core::desktop_art::Art;
     use bevel_core::desktop_icons::{Item, Picture};
     use bevel_core::folder::art::{self, DriveKind, Small};
@@ -7320,12 +7328,12 @@ fn folder_scene(fonts: &Fonts, which: &str) -> Framebuffer {
     }
     let (ww, wh) = w.size_now();
     let mut fb = Framebuffer::new(ww, wh, 0);
-    w.paint(&mut fb, &WIN95, fonts);
+    w.paint(&mut fb, theme, fonts);
     screen.blit(&fb, at.0, at.1);
     if which == "folder-menu" {
         let rows = menus::bar_rows(&w.menu_state(false), 0);
         let menu = Menu { hover: Some(0), ..menus::menu(&rows) };
-        let (img, _) = menu_image(&WIN95, fonts, &menu, MenuStyle::Popup);
+        let (img, _) = menu_image(theme, fonts, &menu, MenuStyle::Popup);
         let r = w.title_rect(0).unwrap();
         screen.blit(&img, at.0 + r.x, at.1 + r.bottom());
     }

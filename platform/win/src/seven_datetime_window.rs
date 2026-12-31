@@ -12,7 +12,7 @@ use windows_sys::Win32::Foundation::HWND;
 use crate::bar::{self, with_app};
 use crate::kit::{self, Hosted};
 use crate::log::log;
-use crate::util::take_focus;
+use crate::util::come_forward;
 use crate::zones;
 
 /// The timer that lets the clock run (a few times a second, so it turns over on time).
@@ -84,7 +84,7 @@ impl Hosted for SevenDateTimeHost {
 /// Properties opens.
 pub fn open() {
     if let Some(hwnd) = kit::hwnd::<SevenDateTimeHost>() {
-        take_focus(hwnd);
+        come_forward(hwnd);
         return;
     }
     let Some((offset, zone, dst, color, aero)) = with_app(|app| (app.clock_offset, app.clock_zone, app.clock_dst, app.seven_color, app.aero_glass())) else {

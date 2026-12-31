@@ -25,7 +25,7 @@ use bevel_winkit::state_file;
 use crate::bar::{self, with_app};
 use crate::kit::{self, Hosted};
 use crate::log::{data_dir, log, path_kind};
-use crate::util::take_focus;
+use crate::util::come_forward;
 
 /// The live tests' picture (test message 6): a file of the test's own making in the data folder.
 const TEST_PICTURE: &str = "bevel95-test-picture.png";
@@ -265,7 +265,7 @@ pub fn browsed(ticket: u64) {
     if let Some(hwnd) = kit::hwnd::<DisplayHost>() {
         // SAFETY: our own window.
         unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(hwnd, 1) };
-        take_focus(hwnd);
+        come_forward(hwnd);
     }
     let Some(path) = answer else { return };
     choose_browsed(path);
@@ -482,7 +482,7 @@ fn bring_back() -> bool {
         return true;
     }
     let front = kit::hwnd::<SchemeHost>().or_else(kit::hwnd::<PatternHost>).or_else(kit::hwnd::<ItemsHost>).unwrap_or(display);
-    take_focus(front);
+    come_forward(front);
     true
 }
 

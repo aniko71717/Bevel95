@@ -1,5 +1,7 @@
 //! Visual order at the point of painting. The Hebrew interface uses unpointed
-//! letters with Latin names, Western digits and punctuation. This is that
+//! letters with Latin names, Western digits and punctuation; names of files and
+//! windows bring Arabic and the other right-to-left scripts, with Arabic's own
+//! digits (GitHub issue 114). This is that
 //! subset of UAX #9, one paragraph per line, no embeddings or isolates: right to
 //! left under the Hebrew interface, left to right under every other language (a
 //! Hebrew window title or file name in an English interface). Keep the input,
@@ -44,9 +46,36 @@ struct Letter {
     dir: Direction,
 }
 
-pub(super) fn hebrew(text: &str) -> bool {
-    // All Hebrew letters start with D7 in UTF-8. No allocations for other lines.
-    text.as_bytes().contains(&0xd7) && text.chars().any(|c| matches!(c, 'א'..='ת'))
+/// Whether a letter in `text` reads from right to left.
+pub(super) fn reads_right(text: &str) -> bool {
+    // Hebrew's letters start with D7 in UTF-8, every other one's with a higher byte. No
+    // allocations for other lines.
+    text.bytes().any(|b| b >= 0xd7) && text.chars().any(|c| direction(c) == Right && c != '\u{200f}')
+}
+
+/// Arabic's letters and the scripts written like it: European digits after them are laid as Arabic's
+/// own are (W2).
+fn arabic(c: char) -> bool {
+    matches!(c, '\u{0600}'..='\u{07bf}' | '\u{0860}'..='\u{08ff}' | '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}') && direction(c) == Right
+}
+
+/// Arabic's own digits and their separators (UAX #9's AN); Persian's digits count as European ones.
+fn arabic_digit(c: char) -> bool {
+    matches!(c, '\u{0660}'..='\u{0669}' | '\u{066b}' | '\u{066c}')
+}
+
+fn direction(ch: char) -> Direction {
+    match ch {
+        '0'..='9' | '\u{06f0}'..='\u{06f9}' => Digit,
+        c if arabic_digit(c) => Digit,
+        // (Hebrew's points and Arabic's vowel marks stand with their letter)
+        '\u{060c}' | '\u{066a}' => Neutral,
+        '\u{0591}'..='\u{08ff}' | '\u{200f}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}' => Right,
+        '\u{200e}' => Left,
+        // The marks of the Indic scripts and Thai stand with their letters too.
+        c if c.is_alphabetic() || super::shaped::letter(c) => Left,
+        _ => Neutral,
+    }
 }
 
 pub(crate) fn visual(text: &str) -> Cow<'_, str> {
@@ -55,30 +84,29 @@ pub(crate) fn visual(text: &str) -> Cow<'_, str> {
 
 /// Move the underline with the particular occurrence marked by '&'.
 pub(crate) fn arrange(text: &str, key: Option<usize>) -> (Cow<'_, str>, Option<usize>) {
-    if !hebrew(text) || in_input() {
+    let Some(order) = order(text) else {
         return (Cow::Borrowed(text), key);
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let visual_key = key.and_then(|k| order.iter().position(|&(i, _)| i == k));
+    let out = order.into_iter().map(|(i, mirrored)| if mirrored { mirror(chars[i]) } else { chars[i] }).collect();
+    (Cow::Owned(out), visual_key)
+}
+
+/// The characters of `text` as they stand on the line, from the left: each one's place in `text`, and
+/// whether it is mirrored (a bracket among right-to-left letters). `None`: the text's own order.
+pub(super) fn order(text: &str) -> Option<Vec<(usize, bool)>> {
+    if !reads_right(text) || in_input() {
+        return None;
     }
-    let mut line: Vec<_> = text
-        .chars()
-        .enumerate()
-        .map(|(logical, ch)| {
-            let dir = match ch {
-                'א'..='ת' | '\u{200f}' | '\u{05f3}' | '\u{05f4}' => Right,
-                '0'..='9' => Digit,
-                '\u{200e}' => Left,
-                c if c.is_alphabetic() => Left,
-                _ => Neutral,
-            };
-            Letter { ch, logical, dir }
-        })
-        .collect();
+    let mut line: Vec<_> = text.chars().enumerate().map(|(logical, ch)| Letter { ch, logical, dir: direction(ch) }).collect();
     // A Hebrew line in an interface of another language (a window title, a file name) reads in a
     // left-to-right paragraph, as Windows draws it there; only the Hebrew interface is right to left.
     let rtl = crate::language::current() == crate::language::Language::He;
     numbers(&mut line, !rtl);
     brackets(&mut line, if rtl { Right } else { Left });
     if !rtl {
-        return left_to_right(line, key);
+        return Some(left_to_right(line));
     }
 
     // N1/N2. Only neutrals between two Ls become L. Remaining numbers
@@ -103,38 +131,48 @@ pub(crate) fn arrange(text: &str, key: Option<usize>) -> (Cow<'_, str>, Option<u
     for run in line.split_mut(|c| !matches!(c.dir, Left | Digit)) {
         run.reverse();
     }
-    let mut out = String::with_capacity(text.len());
-    let mut visual_key = None;
-    for (i, c) in line.into_iter().rev().enumerate() {
-        if key == Some(c.logical) {
-            visual_key = Some(i);
-        }
-        out.push(if matches!(c.dir, Left | Digit) { c.ch } else { mirror(c.ch) });
-    }
-    (Cow::Owned(out), visual_key)
+    Some(line.into_iter().rev().map(|c| (c.logical, !matches!(c.dir, Left | Digit))).collect())
 }
 
 // W4–W7. A time, grouped count or percentage reads as one number.
 // Numbers after a Latin word are part of its run, as in Windows 7.
 // `start_left`: the paragraph is left to right, so digits before any strong letter are Latin (W7).
 fn numbers(line: &mut [Letter], start_left: bool) {
+    // W2: European digits after an Arabic letter are Arabic digits: '+' and '-' (W4) and a percent
+    // sign (W5) do not join them.
+    let mut after_arabic = false;
+    let european: Vec<bool> = line
+        .iter()
+        .map(|c| {
+            match c.dir {
+                Left => after_arabic = false,
+                Right => after_arabic = arabic(c.ch),
+                _ => {}
+            }
+            // (Persian's digits stay European there, as Windows has them)
+            c.dir == Digit && !arabic_digit(c.ch) && (!after_arabic || !c.ch.is_ascii())
+        })
+        .collect();
+    let digit: Vec<bool> = line.iter().map(|c| c.dir == Digit).collect();
     for i in 1..line.len().saturating_sub(1) {
-        if matches!(line[i].ch, '+' | '-' | ',' | '.' | '/' | ':' | '\u{a0}')
-            && line[i - 1].ch.is_ascii_digit()
-            && line[i + 1].ch.is_ascii_digit()
-        {
+        let joins = match line[i].ch {
+            '+' | '-' => european[i - 1] && european[i + 1],
+            ',' | '.' | '/' | ':' | '\u{a0}' | '\u{060c}' => digit[i - 1] && digit[i + 1] && european[i - 1] == european[i + 1],
+            _ => false,
+        };
+        if joins {
             line[i].dir = Digit;
         }
     }
     let mut left = start_left;
     let mut i = 0;
     while i < line.len() {
-        if matches!(line[i].ch, '%' | '#' | '$') {
+        if matches!(line[i].ch, '%' | '#' | '$' | '\u{066a}') {
             let start = i;
-            while i < line.len() && matches!(line[i].ch, '%' | '#' | '$') {
+            while i < line.len() && matches!(line[i].ch, '%' | '#' | '$' | '\u{066a}') {
                 i += 1;
             }
-            if (start > 0 && line[start - 1].ch.is_ascii_digit()) || (i < line.len() && line[i].ch.is_ascii_digit()) {
+            if (start > 0 && european[start - 1]) || (i < line.len() && european[i]) {
                 for c in &mut line[start..i] {
                     c.dir = if left { Left } else { Digit };
                 }
@@ -143,6 +181,7 @@ fn numbers(line: &mut [Letter], start_left: bool) {
             match line[i].dir {
                 Left => left = true,
                 Right => left = false,
+                // (Arabic's own digits too: not UAX #9's W7, but what Windows does)
                 Digit if left => line[i].dir = Left,
                 _ => {}
             }
@@ -151,7 +190,7 @@ fn numbers(line: &mut [Letter], start_left: bool) {
     }
 }
 
-fn mirror(c: char) -> char {
+pub(super) fn mirror(c: char) -> char {
     match c {
         '(' => ')',
         ')' => '(',
@@ -209,7 +248,7 @@ fn brackets(line: &mut [Letter], embedding: Direction) {
 /// N1/N2, the levels and L2 of a left-to-right paragraph: neutrals between two Hebrew letters or
 /// numbers read right to left, every other neutral left to right; Hebrew is level 1, a number after
 /// Hebrew level 2, Latin level 0. Runs of level 2 and above are reversed, then runs of 1 and above.
-fn left_to_right(mut line: Vec<Letter>, key: Option<usize>) -> (Cow<'static, str>, Option<usize>) {
+fn left_to_right(mut line: Vec<Letter>) -> Vec<(usize, bool)> {
     let strong = |d: Direction| match d {
         Left => Some(Left),
         Right | Digit => Some(Right),
@@ -251,15 +290,7 @@ fn left_to_right(mut line: Vec<Letter>, key: Option<usize>) -> (Cow<'static, str
             line[start..i].reverse();
         }
     }
-    let mut out = String::with_capacity(line.len());
-    let mut visual_key = None;
-    for (i, c) in line.into_iter().enumerate() {
-        if key == Some(c.logical) {
-            visual_key = Some(i);
-        }
-        out.push(if c.dir == Right { mirror(c.ch) } else { c.ch });
-    }
-    (Cow::Owned(out), visual_key)
+    line.into_iter().map(|c| (c.logical, c.dir == Right)).collect()
 }
 
 #[cfg(test)]

@@ -575,11 +575,11 @@ fn nav_panel(fb: &mut Framebuffer, t: &Theme, fonts: &Fonts, l: &Layout, v: &Chr
             );
         }
         let qr = dialog::well(fb, l.query, c);
-        let mut input = Framebuffer::new(qr.w, qr.h, c.highlight);
+        let mut input = Framebuffer::new(qr.w, qr.h, c.window);
         let before = v.query.get(..v.caret).unwrap_or(v.query);
         let caret = font.measure(before);
         let x = (if old { 3 } else { 1 }).min(input.width - 1 - caret);
-        font.draw_input(&mut input, x, 1, v.query, c.text);
+        font.draw_input(&mut input, x, 1, v.query, c.window_text);
         if let Some((a, b)) = v.selection.filter(|(a, b)| a != b) {
             let (a, b) = (a.min(b), a.max(b));
             if let (Some(prefix), Some(selected)) = (v.query.get(..a), v.query.get(a..b)) {
@@ -588,7 +588,7 @@ fn nav_panel(fb: &mut Framebuffer, t: &Theme, fonts: &Fonts, l: &Layout, v: &Chr
                 font.draw_input(&mut input, sx, 1, selected, c.menu_highlight_text);
             }
         } else if v.blink && v.focus == Some(Hit::Query) {
-            input.vline(x + caret, 1, font.height, c.text);
+            input.vline(x + caret, 1, font.height, c.window_text);
         }
         fb.blit(&input, qr.x, qr.y);
         let button = |fb: &mut Framebuffer, r: Rect, label: &str, p, enabled| {
@@ -637,7 +637,7 @@ fn nav_list(fb: &mut Framebuffer, t: &Theme, fonts: &Fonts, l: &Layout, v: &Chro
         fb.vline(r.right() - 1, r.y, r.h, c.light);
         font.draw(fb, r.x + 6, r.y + 2, "Topic", c.text);
     }
-    let mut canvas = Framebuffer::new(inner.w.max(0), inner.h.max(0), c.highlight);
+    let mut canvas = Framebuffer::new(inner.w.max(0), inner.h.max(0), c.window);
     let tree = l.tab == Tab::Contents;
     for (i, row) in v.rows.iter().enumerate().skip(v.first) {
         let y = (i - v.first) as i32 * l.row_height;
@@ -675,7 +675,13 @@ fn nav_list(fb: &mut Framebuffer, t: &Theme, fonts: &Fonts, l: &Layout, v: &Chro
             x + 2,
             y + if tree { 1 } else { 0 },
             row.label,
-            if white { c.menu_highlight_text } else { c.text },
+            if white {
+                c.menu_highlight_text
+            } else if selected {
+                c.text
+            } else {
+                c.window_text
+            },
         );
     }
     fb.blit(&canvas, inner.x, inner.y);

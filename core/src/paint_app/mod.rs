@@ -2025,16 +2025,16 @@ impl PaintWindow {
         fonts.bold.draw(fb, cap.x + 2, cap.y, "Fonts", c.face);
         let parts = self.text_bar_parts();
         let field = |fb: &mut Framebuffer, r: Rect| {
-            fb.fill(r, 0xFFFF_FFFF);
+            fb.fill(r, c.window);
             fb.frame(r, c.shadow, c.highlight);
             fb.frame(r.inset(1, 1, 1, 1), mfc_dark(c, self.era), c.light);
         };
         let face = Rect::new(t.x + 4, parts[0].y, 110, 21);
         field(fb, face);
-        fonts.regular.draw(fb, face.x + 4, face.y + 4, text_tool::face(self.era), c.text);
+        fonts.regular.draw(fb, face.x + 4, face.y + 4, text_tool::face(self.era), c.window_text);
         let size = parts[0];
         field(fb, size);
-        fonts.regular.draw(fb, size.x + 4, size.y + 4, &text_tool::SIZES[(self.text_style.size - 1) as usize].to_string(), c.text);
+        fonts.regular.draw(fb, size.x + 4, size.y + 4, &text_tool::SIZES[(self.text_style.size - 1) as usize].to_string(), c.window_text);
         let arrow = Rect::new(size.right() - 18, size.y + 2, 16, 17);
         fb.fill(arrow, c.face);
         fb.frame(arrow, c.light, mfc_dark(c, self.era));
@@ -2056,14 +2056,14 @@ impl PaintWindow {
         if self.size_list {
             let rows = &parts[4..];
             let list = Rect::new(rows[0].x - 1, rows[0].y - 1, rows[0].w + 2, 13 * rows.len() as i32 + 2);
-            fb.fill(list, 0xFFFF_FFFF);
-            fb.frame(list, 0xFF00_0000, 0xFF00_0000);
+            fb.fill(list, c.window);
+            fb.frame(list, c.window_text, c.window_text);
             for (k, r) in rows.iter().enumerate() {
                 let chosen = k as i32 + 1 == self.text_style.size;
                 if chosen {
                     fb.fill(*r, c.menu_highlight);
                 }
-                fonts.regular.draw(fb, r.x + 2, r.y, &text_tool::SIZES[k].to_string(), if chosen { c.menu_highlight_text } else { c.text });
+                fonts.regular.draw(fb, r.x + 2, r.y, &text_tool::SIZES[k].to_string(), if chosen { c.menu_highlight_text } else { c.window_text });
             }
         }
     }

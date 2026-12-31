@@ -112,7 +112,7 @@ fn running(list: &[String]) -> Vec<(String, u64)> {
 }
 
 /// How long the process has been running (None: Windows will not say).
-fn running_ms(pid: u32) -> Option<u64> {
+pub(crate) fn running_ms(pid: u32) -> Option<u64> {
     use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
     use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);

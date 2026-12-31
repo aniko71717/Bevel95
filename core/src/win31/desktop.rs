@@ -69,6 +69,9 @@ pub fn screen_holds(w: i32, h: i32) -> usize {
 
 /// The longest start of `text` (at least one character) no wider than `width`, as a byte index.
 fn fitting_prefix(font: &Font, text: &str, width: i32) -> usize {
+    if let Some(n) = font.fitting(text, width) {
+        return text.char_indices().nth(n).map_or(text.len(), |(at, _)| at);
+    }
     let mut end = 0;
     for (i, ch) in text.char_indices() {
         let next = i + ch.len_utf8();

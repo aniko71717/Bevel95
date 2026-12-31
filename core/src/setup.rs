@@ -357,6 +357,7 @@ pub(crate) fn paint_option(fb: &mut Framebuffer, theme: &Theme, font: &Font, r: 
         b'l' => Some(c.light),
         _ => None,
     });
+    dialog::option_inside(fb, c, r.x, r.y + 2, on, true);
     let (tx, ty) = (dialog::luna_label_x(c, r.x, true, r.x + 17), r.y + 2);
     font.draw_label(fb, (tx, ty), label, i32::MAX, c.text, keys);
     if focused && keys {

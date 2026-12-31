@@ -20,7 +20,7 @@ use crate::bar::{self, with_app};
 use crate::frame_glass::{GLASS_PACE, GLASS_TIMER, Slot};
 use crate::kit::{self, Hosted};
 use crate::log::log;
-use crate::util::take_focus;
+use crate::util::come_forward;
 use crate::window_list::launch;
 use crate::{autostart, start_menu};
 
@@ -296,7 +296,7 @@ fn open_sheet<const OWN: bool>() {
         return;
     }
     if let Some(hwnd) = kit::hwnd::<SheetHost<OWN>>() {
-        take_focus(hwnd);
+        come_forward(hwnd);
         return;
     }
     let Some((values, era)) = current_values() else {

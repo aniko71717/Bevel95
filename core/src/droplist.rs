@@ -12,7 +12,7 @@ use crate::fb::{Framebuffer, Rect};
 use crate::properties::scroll_arrow;
 use crate::scroll::ScrollBar;
 use crate::text::Font;
-use crate::theme::{Colors, rgb};
+use crate::theme::Colors;
 
 /// The height of one row.
 pub const ROW_H: i32 = 13;
@@ -130,9 +130,9 @@ impl DropList {
     ) {
         // (above size 1 drawn sharp, nothing noted before the list is laid again over it: `kit_letters`)
         crate::kit_letters::cover(fb, self.frame, false);
-        fb.frame(self.frame, rgb(0x000000), rgb(0x000000));
+        fb.frame(self.frame, c.window_text, c.window_text);
         let rows = self.rows_rect();
-        fb.fill(rows, rgb(0xFFFFFF));
+        fb.fill(rows, c.window);
         for (row, (i, label)) in labels.iter().enumerate().skip(top).take(self.rows).enumerate() {
             let r = self.row_rect(row);
             let chosen = selected == Some(i);
@@ -140,7 +140,7 @@ impl DropList {
                 fb.fill(r, c.menu_highlight);
                 c.menu_highlight_text
             } else {
-                c.text
+                c.window_text
             };
             draw_clipped(fb, font, (r.x + 2, r.y), label, ink, r);
             if let (true, Some(screen)) = (chosen, dots) {

@@ -790,9 +790,9 @@ impl CalculatorWindow {
         } else {
             sunken(fb, theme, display);
             let inside = display.inset(2, 2, 2, 2);
-            fb.fill(inside, rgb(0xFFFFFF));
-            let mut strip = Framebuffer::new(inside.w, inside.h, rgb(0xFFFFFF));
-            regular.draw(&mut strip, text_x - inside.x, text_y - inside.y, &text, c.text);
+            fb.fill(inside, c.window);
+            let mut strip = Framebuffer::new(inside.w, inside.h, c.window);
+            regular.draw(&mut strip, text_x - inside.x, text_y - inside.y, &text, c.window_text);
             fb.blit(&strip, inside.x, inside.y);
         }
         // The memory box, with "M" while the memory holds a number.
@@ -903,6 +903,7 @@ impl CalculatorWindow {
                 fb.fill(Rect::new(x + 4, y + 5, 4, 2), dot);
                 fb.fill(Rect::new(x + 5, y + 4, 2, 4), dot);
             }
+            dialog::option_inside(fb, c, x, y, on, !held);
             label(fb, x + 17, y, text);
         }
         for (part, (x, y), text, on) in self.checks().into_iter().filter(|_| !c.luna) {

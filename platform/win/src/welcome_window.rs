@@ -33,7 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 use crate::bar::{BAR_HWND, WM_BAR_COMMAND, WM_BAR_SIZE, WM_BAR_THEME, with_app};
 use crate::kit::{self, Hosted};
 use crate::log::{data_dir, log};
-use crate::util::take_focus;
+use crate::util::come_forward;
 
 /// The settings held in memory while the welcome is to show or open (None: saves go to the file).
 static HELD: Mutex<Option<String>> = Mutex::new(None);
@@ -209,7 +209,7 @@ pub fn in_the_way() -> bool {
         return false;
     };
     log("welcome: a window that changes settings waits until the welcome's OK; the welcome came forward");
-    take_focus(hwnd);
+    come_forward(hwnd);
     true
 }
 
@@ -217,7 +217,7 @@ pub fn in_the_way() -> bool {
 /// or the owner's trial over the settings in force (`trial` true). An open one comes forward.
 pub fn open(trial: bool) {
     if let Some(hwnd) = kit::hwnd::<WelcomeHost>() {
-        take_focus(hwnd);
+        come_forward(hwnd);
         return;
     }
     let Some((era, style, scale, desktop)) = crate::bar::shown_look() else {
@@ -234,7 +234,7 @@ pub fn open(trial: bool) {
         // that the welcome is the one place deciding them while it is open (W4).
         if let Some(hwnd) = settings_window() {
             log("welcome: the trial was not opened (a window that changes settings is open; it came forward)");
-            take_focus(hwnd);
+            come_forward(hwnd);
             return;
         }
         // The hold starts from the file as it is; one that cannot be read is not tried on.
@@ -299,7 +299,7 @@ pub fn open(trial: bool) {
     let seven = kit::seven_glass();
     let framed = seven.is_some();
     if let Some(hwnd) = kit::open_framed(WelcomeHost { form: SevenFramed::new(form, seven), before }, framed, placed_on_screen) {
-        take_focus(hwnd);
+        come_forward(hwnd);
         log(if trial { "welcome: opened (the owner's trial: nothing is saved unless OK is pressed)" } else { "welcome: opened" });
         // A style that failed last time (`failsafe`): its message over the welcome, so that the
         // welcome does not hide it (W6).

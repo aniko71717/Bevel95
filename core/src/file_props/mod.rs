@@ -793,7 +793,7 @@ impl FileProps {
         font.draw(fb, l2.x, l2.y, "Value:", c.text);
         let list = self.version_list();
         let inner = dialog::well(fb, list, c);
-        fb.fill(inner, rgb_white());
+        fb.fill(inner, c.window);
         for (i, (name, _)) in v.items.iter().enumerate() {
             let r = Rect::new(inner.x, inner.y + i as i32 * 13, inner.w, 13);
             if r.bottom() > inner.bottom() {
@@ -803,7 +803,7 @@ impl FileProps {
             if sel {
                 fb.fill(r, c.menu_highlight);
             }
-            draw_clipped(fb, font, r.x + 2, r.y, name, if sel { c.menu_highlight_text } else { c.text }, r);
+            draw_clipped(fb, font, r.x + 2, r.y, name, if sel { c.menu_highlight_text } else { c.window_text }, r);
             if sel && self.focus == Part::VersionList && self.focus_shown() {
                 dialog::focus_dots(fb, r, (r.x, r.y), c.menu_highlight_text);
             }
@@ -817,7 +817,7 @@ impl FileProps {
             if y + font.height > vin.bottom() {
                 break;
             }
-            font.draw(fb, vin.x + 2, y, row, c.text);
+            font.draw(fb, vin.x + 2, y, row, c.window_text);
         }
         disabled_bar(fb, c, Rect::new(vin.right() - 16, vin.y, 16, vin.h), (0, 0));
     }
@@ -921,10 +921,6 @@ fn page_title(page: Page) -> &'static str {
         Page::General => "General",
         Page::Version => "Version",
     }
-}
-
-fn rgb_white() -> u32 {
-    0xFFFF_FFFF
 }
 
 /// Draws `text` at (x, y), clipped to `clip` (a read-only box shows what fits and cuts the rest at

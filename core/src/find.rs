@@ -24,7 +24,7 @@ use crate::quick::{self, Action, Command};
 use crate::scroll::ScrollBar;
 use crate::start::StartEntry;
 use crate::text::{Fonts, fold};
-use crate::theme::{BarStyle, Era, Theme, rgb};
+use crate::theme::{BarStyle, Era, Theme};
 use crate::window::{self, ButtonLook, Frame, TitleButton};
 
 /// One program the window can find: its name, its folder as the window shows it ("Programs",
@@ -944,7 +944,7 @@ impl kit::Form for FindWindow {
         // "Named:" and the field (the Run dialog's), its text clipped to the field.
         font.draw_label(fb, LABEL_AT, LABEL, i32::MAX, c.text, self.show_keys);
         let inside = dialog::well(fb, FIELD, c);
-        let mut field = Framebuffer::new(inside.w, inside.h, rgb(0xFFFFFF));
+        let mut field = Framebuffer::new(inside.w, inside.h, c.window);
         let x0 = self.text_x() - inside.x;
         // Windows' edit box (brief 95): the selection, the caret, the text moved so the caret shows.
         let mut edit = crate::edit::Edit::new(&self.text);
@@ -968,7 +968,7 @@ impl kit::Form for FindWindow {
         let (inside, w) = (Self::inside(), self.rows_width());
         let name_w = self.name_width();
         let head = self.header_h();
-        let mut list = Framebuffer::new(w, inside.h, rgb(0xFFFFFF));
+        let mut list = Framebuffer::new(w, inside.h, c.window);
         if !self.plain_list {
             let cells = [Rect::new(0, 0, name_w, HEADER_H), Rect::new(name_w, 0, w - name_w, HEADER_H)];
             for (cell, label) in cells.iter().zip(COLUMNS) {
@@ -1006,14 +1006,14 @@ impl kit::Form for FindWindow {
             }
             // The name, highlighted when selected (as a list's chosen label is).
             let name = font.elide(&p.name, name_w - NAME_X - CELL_PAD);
-            let mut color = c.text;
+            let mut color = c.window_text;
             if chosen && !plain {
                 list.fill(Rect::new(NAME_X - 2, y, font.measure(&name) + 4, ROW_H), c.menu_highlight);
                 color = c.menu_highlight_text;
             }
             font.draw(&mut list, NAME_X, y + text_y, &name, color);
             let folder = font.elide(&p.folder, w - name_w - 2 * CELL_PAD);
-            font.draw(&mut list, name_w + CELL_PAD, y + text_y, &folder, c.text);
+            font.draw(&mut list, name_w + CELL_PAD, y + text_y, &folder, c.window_text);
         }
         // The line being dragged: inverted, from the header's top down the list, as a folder
         // window's Details draws it (`folder`, `*-view-v1-hdr-divider-drag`).

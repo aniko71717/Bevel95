@@ -211,6 +211,7 @@ impl FindDialog {
             fb.fill(Rect::new(x + 4, y + 5, 4, 2), col.text);
             fb.fill(Rect::new(x + 5, y + 4, 2, 4), col.text);
         }
+        crate::dialog::option_inside(fb, col, x, y, on, self.pressed != Some(part));
         let font = fonts.regular;
         let ty = at.y + (at.h - font.height) / 2;
         let tx = crate::dialog::luna_label_x(col, at.x, true, at.x + 17);

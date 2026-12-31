@@ -11,9 +11,9 @@ use std::sync::OnceLock;
 use bevel_winkit::kit::KIT_CLASS;
 use bevel_winkit::log::{data_dir, log};
 use bevel_winkit::util::wide;
-use windows_sys::Win32::Foundation::{HWND, WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{HWND, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, INFINITE, OpenMutexW, ReleaseMutex, SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject,
+    CreateMutexW, OpenMutexW, ReleaseMutex, SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetLastActivePopup, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
@@ -39,14 +39,19 @@ fn mutex(name: &str) -> io::Result<OwnedHandle> {
     if raw.is_null() { Err(io::Error::last_os_error()) } else { Ok(unsafe { OwnedHandle::from_raw_handle(raw) }) }
 }
 
+/// How long a start waits for another start of this copy to show its window. One stuck before that
+/// must not keep the program from opening for good (GitHub issue 120): this start then goes on by itself.
+const PATIENCE_MS: u32 = 10_000;
+
 struct Startup(OwnedHandle);
 
 impl Startup {
     fn acquire(scope: &str) -> io::Result<Self> {
         let handle = mutex(scope)?;
         // SAFETY: handle is a live mutex. An abandoned owner also gives us ownership.
-        match unsafe { WaitForSingleObject(handle.as_raw_handle(), INFINITE) } {
+        match unsafe { WaitForSingleObject(handle.as_raw_handle(), PATIENCE_MS) } {
             WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self(handle)),
+            WAIT_TIMEOUT => Err(io::Error::from(io::ErrorKind::TimedOut)),
             _ => Err(io::Error::last_os_error()),
         }
     }

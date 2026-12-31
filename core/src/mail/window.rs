@@ -55,6 +55,12 @@ const WHITE: u32 = 0xFFFF_FFFF;
 const BLACK: u32 = 0xFF00_0000;
 const NAVY: u32 = 0xFF00_0080;
 
+/// The ground and letters of what is chosen: navy and white as measured, in a colour scheme of the
+/// person's its Selected Items.
+fn selection(c: &crate::theme::Colors) -> (u32, u32) {
+    if c.captions.is_some() { (c.menu_highlight, c.menu_highlight_text) } else { (NAVY, WHITE) }
+}
+
 /// A toolbar button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
@@ -1019,9 +1025,9 @@ impl MailWindow {
         let t = self.layout.tree;
         Self::sunken(fb, theme, t);
         let inside = t.inset(2, 2, 2, 2);
-        let mut pane = Framebuffer::new(inside.w.max(0), inside.h.max(0), WHITE);
+        let mut pane = Framebuffer::new(inside.w.max(0), inside.h.max(0), c.window);
         if let Loading::Failed(e) = &self.folders {
-            fonts.regular.draw(&mut pane, 4, 4, &fonts.regular.elide(e, inside.w - 8), c.text);
+            fonts.regular.draw(&mut pane, 4, 4, &fonts.regular.elide(e, inside.w - 8), c.window_text);
         }
         let folders = self.folder_list();
         let dotted = |pane: &mut Framebuffer, x: i32, y: i32| {
@@ -1032,7 +1038,7 @@ impl MailWindow {
         if !folders.is_empty() {
             // The root, then each folder one level in.
             super::art::folder(&mut pane, FolderKind::Other, true, 0, 0);
-            fonts.regular.draw(&mut pane, 21, 1, "Outlook Express", c.text);
+            fonts.regular.draw(&mut pane, 21, 1, "Outlook Express", c.window_text);
             let last = folders.len() as i32;
             for y in ROW_H..ROW_H * last + 9 {
                 dotted(&mut pane, 8, y);
@@ -1053,10 +1059,10 @@ impl MailWindow {
                 let tx = 40;
                 if chosen {
                     let focused = (self.focus == Pane::Folders && self.active) || lit;
-                    pane.fill(Rect::new(tx - 2, y, w + 5, ROW_H), if focused { NAVY } else { c.face });
-                    font.draw(&mut pane, tx, y + 1, &f.name, if focused { WHITE } else { c.text });
+                    pane.fill(Rect::new(tx - 2, y, w + 5, ROW_H), if focused { selection(c).0 } else { c.face });
+                    font.draw(&mut pane, tx, y + 1, &f.name, if focused { selection(c).1 } else { c.text });
                 } else {
-                    font.draw(&mut pane, tx, y + 1, &f.name, c.text);
+                    font.draw(&mut pane, tx, y + 1, &f.name, c.window_text);
                 }
                 if f.unread > 0 {
                     fonts.regular.draw(&mut pane, tx + w + 5, y + 1, &format!("({})", f.unread), BLUE);
@@ -1071,7 +1077,7 @@ impl MailWindow {
         let l = self.layout.list;
         Self::sunken(fb, theme, l);
         let inside = self.layout.list_inside();
-        let mut pane = Framebuffer::new(inside.w.max(0), inside.h.max(0), WHITE);
+        let mut pane = Framebuffer::new(inside.w.max(0), inside.h.max(0), c.window);
         let outgoing = self.current_kind().outgoing();
         let titles = column_titles(outgoing);
         // The header: a raised button per column, a last one to the edge (no right edge of its own).
@@ -1123,11 +1129,11 @@ impl MailWindow {
             let x2 = COLUMNS[0] + COLUMNS[1];
             let text_x = x2 + 36;
             let (ink, back) = if chosen && focused {
-                (WHITE, Some(NAVY))
+                (selection(c).1, Some(selection(c).0))
             } else if chosen {
                 (c.text, Some(c.face))
             } else {
-                (c.text, None)
+                (c.window_text, None)
             };
             if let Some(back) = back {
                 pane.fill(Rect::new(text_x - 2, y, (area_w - (text_x - 2)).min(COLUMNS.iter().sum::<i32>() - (text_x - 2)), ROW_H), back);
@@ -1172,11 +1178,11 @@ impl MailWindow {
         Self::sunken(fb, theme, p);
         let band = self.layout.band();
         let focused = self.focus == Pane::Preview && self.active;
-        fb.fill(band, if focused { NAVY } else { c.face });
+        fb.fill(band, if focused { selection(c).0 } else { c.face });
         fb.frame(band, c.highlight, c.shadow);
-        let ink = if focused { WHITE } else { c.text };
+        let ink = if focused { selection(c).1 } else { c.text };
         if let Some(e) = self.selected_envelope() {
-            let mut clip = Framebuffer::new((band.w - 2).max(0), (band.h - 2).max(0), if focused { NAVY } else { c.face });
+            let mut clip = Framebuffer::new((band.w - 2).max(0), (band.h - 2).max(0), if focused { selection(c).0 } else { c.face });
             let outgoing = self.current_kind().outgoing();
             let (x0, xv) = (6, 57);
             fonts.bold.draw(&mut clip, x0, 2, "From:", ink);
@@ -1189,14 +1195,14 @@ impl MailWindow {
             fb.blit(&clip, band.x + 1, band.y + 1);
         }
         let body = self.layout.body();
-        let mut pane = Framebuffer::new(body.w.max(0), body.h.max(0), WHITE);
+        let mut pane = Framebuffer::new(body.w.max(0), body.h.max(0), c.window);
         let bar = self.body_bar();
         for (k, line) in self.body_lines.iter().enumerate().skip(self.body_top) {
             let y = BODY_TOP + LINE_H * (k - self.body_top) as i32;
             if y > body.h {
                 break;
             }
-            fonts.regular.draw(&mut pane, BODY_MARGIN, y, line, c.text);
+            fonts.regular.draw(&mut pane, BODY_MARGIN, y, line, c.window_text);
         }
         if let Some(b) = bar {
             let b = ScrollBar { bar: Rect::new(b.bar.x - body.x, b.bar.y - body.y, b.bar.w, b.bar.h), ..b };

@@ -181,15 +181,3 @@ Bevel95 is free and will stay free. If you have enjoyed it and would like to sup
 # License
 
 Bevel95's own code and upscaled interface components are released under GPL-3.0-or-later ([LICENSE](LICENSE)). The Windows artwork (its pictures, sounds and the letters of its screen fonts) belongs to Microsoft and is not covered by it.
-
-# See also
-
-Other projects that keep the classic Windows look alive:
-
-- [RetroBar](https://github.com/dremin/RetroBar): a classic taskbar in the Windows 95 to Vista styles
-- [Open-Shell](https://github.com/Open-Shell/Open-Shell-Menu): the classic Start menu
-- [ExplorerPatcher](https://github.com/valinet/ExplorerPatcher): the Windows 10 taskbar and more on Windows 11
-- [Cairo Desktop](https://github.com/cairoshell/cairoshell): a desktop environment for Windows
-- [windows95](https://github.com/felixrieseberg/windows95): Windows 95 itself, running in an app
-- [98.css](https://github.com/jdan/98.css): the Windows 98 look for web pages
-- [ReactOS](https://github.com/reactos/reactos): a free Windows-compatible operating system

@@ -582,10 +582,10 @@ impl HelpTopics {
                 f.draw_label(fb, (x + 12, y), instruction, 365, c.text, true);
             }
             dialog::well(fb, EDIT, c);
-            let mut edit = Framebuffer::new(EDIT.w - 6, 16, rgb(0xffffff));
+            let mut edit = Framebuffer::new(EDIT.w - 6, 16, c.window);
             let caret = f.measure(&self.query[..self.caret]);
             let x = 0.min(edit.width - 2 - caret);
-            f.draw_input(&mut edit, x, 1, &self.query, c.text);
+            f.draw_input(&mut edit, x, 1, &self.query, c.window_text);
             // The selection, as Windows' edit box draws it (brief 99).
             let (s, e) = (self.caret.min(self.anchor).min(self.query.len()), self.caret.max(self.anchor).min(self.query.len()));
             if self.focus == Part::Query && s != e {
@@ -595,14 +595,14 @@ impl HelpTopics {
                 f.draw_input(&mut edit, sx, 1, part, c.menu_highlight_text);
             }
             if self.focus == Part::Query && self.blink {
-                edit.vline(x + caret, 1, f.height, c.text);
+                edit.vline(x + caret, 1, f.height, c.window_text);
             }
             fb.blit(&edit, EDIT.x + 3, EDIT.y + 2);
         }
         let contents = self.tab == HelpTab::Contents;
         let list = self.rect(Part::List).unwrap();
         let inside = dialog::well(fb, list, c);
-        let mut panel = Framebuffer::new(inside.w, inside.h, rgb(0xffffff));
+        let mut panel = Framebuffer::new(inside.w, inside.h, c.window);
         for (row, i) in self.rows.iter().copied().skip(self.first_row).take(self.visible_rows() + 1).enumerate() {
             let y = row as i32 * if contents { 18 } else { f.height };
             let indent = if contents { (self.catalog.contents[i].depth.min(30) * 16) as i32 } else { 0 };
@@ -639,7 +639,7 @@ impl HelpTopics {
                 x,
                 y + if contents { 2 } else { 0 },
                 label,
-                if selected { c.menu_highlight_text } else { c.text },
+                if selected { c.menu_highlight_text } else { c.window_text },
             );
         }
         fb.blit(&panel, inside.x, inside.y);

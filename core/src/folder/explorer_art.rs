@@ -37,6 +37,28 @@ pub fn picture(era: Era, name: &str) -> Option<Icon> {
     Some(Icon { width: w, height: h, pixels })
 }
 
+/// The toolbar's picture `picture` (cut with the look's own 3D objects' face behind it) on another face:
+/// as Windows' toolbars took a bitmap's button colours for the system's of that name, its face
+/// see-through, and of a grayed one (`gray`) the light and dark letters of its etching the scheme's
+/// highlight and shadow. In the look's own colours the picture comes back as it is.
+pub fn on_face(picture: Icon, theme: &crate::theme::Theme, gray: bool) -> Icon {
+    let (own, c) = (&crate::theme::theme(theme.era).colors, &theme.colors);
+    if c.captions.is_none() {
+        return picture;
+    }
+    let pixels = picture
+        .pixels
+        .iter()
+        .map(|&p| match p {
+            p if p == own.face => 0,
+            p if gray && p == own.shadow => c.shadow,
+            p if gray && p == own.highlight => c.highlight,
+            p => p,
+        })
+        .collect();
+    Icon { pixels, ..picture }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

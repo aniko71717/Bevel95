@@ -9,7 +9,7 @@ use crate::dialog;
 use crate::fb::{Framebuffer, Icon, Rect};
 use crate::kit::{Effect, Form, Key, Mods, Press};
 use crate::text::{Fonts, split_access_key};
-use crate::theme::{Era, Theme, rgb};
+use crate::theme::{Era, Theme};
 use crate::window::{self, ButtonLook, Frame, TitleButton};
 
 pub const TITLE: &str = "Statistics Box";
@@ -139,14 +139,14 @@ impl Form for StatsBox {
         fb.frame(LIST, c.shadow, c.highlight);
         fb.frame(LIST.inset(1, 1, 1, 1), c.dark_shadow, c.light);
         let inside = LIST.inset(2, 2, 2, 2);
-        let mut list = Framebuffer::new(inside.w, inside.h, rgb(0xFFFFFF));
+        let mut list = Framebuffer::new(inside.w, inside.h, c.window);
         for (i, line) in self.lines.iter().enumerate() {
             let y = i as i32 * ITEM_H;
             let chosen = self.selected == Some(i);
             if chosen {
                 list.fill(Rect::new(0, y, inside.w, ITEM_H), c.menu_highlight);
             }
-            font.draw(&mut list, if self.era == Era::Win95 { 5 } else { 2 }, y, line, if chosen { c.menu_highlight_text } else { c.text });
+            font.draw(&mut list, if self.era == Era::Win95 { 5 } else { 2 }, y, line, if chosen { c.menu_highlight_text } else { c.window_text });
         }
         fb.blit(&list, inside.x, inside.y);
         for (i, (label, _)) in BUTTONS.iter().enumerate() {

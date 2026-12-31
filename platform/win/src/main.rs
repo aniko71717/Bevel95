@@ -91,6 +91,7 @@ mod seven_store;
 mod start_failure;
 mod start_item;
 mod start_menu;
+mod started_again;
 mod status;
 mod tip;
 mod tray;

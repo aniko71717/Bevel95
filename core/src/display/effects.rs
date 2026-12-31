@@ -33,8 +33,6 @@ use crate::scroll::ScrollBar;
 use crate::text::Font;
 use crate::theme::{Era, Theme};
 
-/// A list view's inside is white (Windows' COLOR_WINDOW in every look).
-const WHITE: u32 = 0xFFFF_FFFF;
 /// The list's icons take this much of the last cell (Windows' list view counts the last icon's
 /// cell 71 wide, not 75: the Reference PCs' scroll thumb, 262 of 296 for five icons, gives 371).
 const LAST_CELL: i32 = 71;
@@ -296,7 +294,7 @@ impl Effects {
         let c = &theme.colors;
         dialog::well(fb, list, c);
         let area = self.area(list);
-        let mut tmp = Framebuffer::new(area.w, area.h, WHITE);
+        let mut tmp = Framebuffer::new(area.w, area.h, c.window);
         let sixteen = theme.depth.reduced();
         for i in 0..self.icons.len() {
             let x = self.cell_x(list, i);
@@ -306,7 +304,7 @@ impl Effects {
             let selected = focused && i == self.sel;
             let pic = self.picture_at(list, i);
             if let Some(icon) = desktop_icons::system_picture(self.era, self.icons[i], false, false, c.menu_highlight) {
-                let icon = if self.shown[i] { icon } else { desktop_icons::cut_picture(self.era, &icon, WHITE) };
+                let icon = if self.shown[i] { icon } else { desktop_icons::cut_picture(self.era, &icon, c.window) };
                 let icon = if sixteen {
                     desktop_icons::sixteen_picture(theme, &icon, selected, (0, 0))
                 } else if selected {
@@ -322,7 +320,7 @@ impl Effects {
                 tmp.fill(at, c.menu_highlight);
                 c.menu_highlight_text
             } else {
-                c.text
+                c.window_text
             };
             for (n, line) in lines.iter().enumerate() {
                 let lx = at.x + 2 + (at.w - 4 - font.measure(line)) / 2;

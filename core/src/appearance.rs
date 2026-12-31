@@ -145,6 +145,10 @@ impl Palette {
             [color(Active), color(ActiveEnd), color(ActiveText)],
             [color(Inactive), color(InactiveEnd), color(InactiveText)],
         ]);
+        // 98's menus lay a cell of two measured colours under each picture, a hair off its own face and
+        // highlight; in a scheme the picture stands on its row, as its see-through pixels say (GitHub
+        // issue 116: every picture in a box of the old face).
+        t.start_menu.icon_cell = None;
         t
     }
 }

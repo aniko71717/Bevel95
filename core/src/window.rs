@@ -376,7 +376,9 @@ pub fn paint_menu_bar(
         active,
     });
     if c.menu != c.face && theme.bar_style == crate::theme::BarStyle::Classic {
-        fb.fill(Rect::new(FRAME, MENU_BAR_Y, fb.width - FRAME * 2, MENU_BAR_H), c.menu);
+        // (at its titles' own height: a folder window's tabs may stand above it)
+        let y = rects.first().map_or(MENU_BAR_Y, |r| r.y);
+        fb.fill(Rect::new(FRAME, y, fb.width - FRAME * 2, MENU_BAR_H), c.menu);
     }
     for ((label, &r), &look) in titles.iter().zip(rects).zip(looks) {
         let (mut color, mut shift) = (if active || era == Era::Win95 { c.menu_text } else { c.shadow }, 0);

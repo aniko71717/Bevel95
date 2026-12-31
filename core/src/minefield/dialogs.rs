@@ -470,7 +470,7 @@ impl kit::Form for Sheet {
         for (i, field) in self.fields.iter().enumerate() {
             font.draw_label(fb, field.label_at, field.label, i32::MAX, c.text, keys);
             let inside = dialog::well(fb, field.rect, c);
-            let mut edit = Framebuffer::new(inside.w - 2, font.height, crate::theme::rgb(0xFFFFFF));
+            let mut edit = Framebuffer::new(inside.w - 2, font.height, c.window);
             let focused = self.focus == Part::Field(i);
             // Windows' edit box (brief 95): the selection, the caret, moved so the caret shows
             // within the field's room (its width less 7, as before).

@@ -259,6 +259,7 @@ impl Choices {
                     fb.hline(x + left, y + 4 + dy as i32, w, c.text);
                 }
             }
+            dialog::option_inside(fb, c, x, y, on, enabled && !pressed);
         }
         let (tx, ty) = (x + 18 + dialog::label_dx(c), r.y + (r.h - font.height) / 2);
         let label = self.label(part);

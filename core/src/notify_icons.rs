@@ -20,7 +20,7 @@ use crate::kit::{Effect, Form, Key, Mods, Press};
 use crate::programs::Tick;
 use crate::scroll::ScrollBar;
 use crate::text::Fonts;
-use crate::theme::{Era, Theme, rgb};
+use crate::theme::{Era, Theme};
 use crate::tree::{self, TreeRow, TreeStyle, Zone};
 use crate::window::{self, TitleButton};
 
@@ -220,7 +220,7 @@ impl Form for NotifyIconsWindow {
         fb.frame(LIST.inset(1, 1, 1, 1), c.dark_shadow, c.light);
         let inside = Self::inside();
         let w = self.rows_width();
-        let mut rows = Framebuffer::new(w, inside.h, rgb(0xFFFFFF));
+        let mut rows = Framebuffer::new(w, inside.h, c.window);
         if self.rows.is_empty() {
             for (k, line) in self.empty_text().iter().enumerate() {
                 font.draw(&mut rows, 4, 2 + LINE_H * k as i32, line, c.shadow);

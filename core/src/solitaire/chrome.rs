@@ -112,23 +112,24 @@ fn xp_text(fb: &mut Framebuffer, s: &str, x: i32, area: Rect, ink: u32) {
     fb.blit(&t, area.x, area.y);
 }
 
-fn status_line(fb: &mut Framebuffer, board: Rect, status: &Status, xp: bool) {
+fn status_line(fb: &mut Framebuffer, board: Rect, status: &Status, c: &crate::theme::Colors) {
+    let (xp, words) = (c.luna, c.window_text);
     let measure = |s: &str| if xp { xp_measure(s) } else { measure(s) };
     let text = |fb: &mut Framebuffer, s: &str, x: i32, area: Rect, ink: u32| if xp { xp_text(fb, s, x, area, ink) } else { text(fb, s, x, area, ink) };
     fb.hline(board.x, board.bottom(), board.w, rgb(0));
     let line = Rect::new(board.x, board.bottom() + 1, board.w, 16);
-    fb.fill(line, rgb(0xffffff));
+    fb.fill(line, c.window);
     let mut left = line.right() - 4;
     if let Some(seconds) = status.seconds {
         let clock = format!("Time: {seconds}");
         left -= measure(&clock);
-        text(fb, &clock, left, line, rgb(0));
+        text(fb, &clock, left, line, words);
     }
     if let Some(score) = status.score {
         let (points, ink) = match score {
-            Score::Standard(n) => (n.to_string(), rgb(0)),
+            Score::Standard(n) => (n.to_string(), words),
             Score::Vegas(n) if n < 0 => (format!("-${}", n.unsigned_abs()), rgb(0xff0000)),
-            Score::Vegas(n) => (format!("${n}"), rgb(0)),
+            Score::Vegas(n) => (format!("${n}"), words),
         };
         if status.seconds.is_some() {
             left -= measure(" ");
@@ -136,17 +137,17 @@ fn status_line(fb: &mut Framebuffer, board: Rect, status: &Status, xp: bool) {
         left -= measure(&points);
         text(fb, &points, left, line, ink);
         left -= measure("Score: ");
-        text(fb, "Score: ", left, line, rgb(0));
+        text(fb, "Score: ", left, line, words);
     }
     let hint = Rect::new(line.x, line.y, (left - line.x).max(0), 16);
     let mut x = line.x + 4;
     if let Some(bonus) = status.bonus {
         let prefix = format!("Bonus: {bonus}  ");
-        text(fb, &prefix, x, hint, rgb(0));
+        text(fb, &prefix, x, hint, words);
         x += measure(&prefix);
     }
     if let Some(message) = status.message {
-        text(fb, message, x, hint, rgb(0));
+        text(fb, message, x, hint, words);
     }
 }
 
@@ -166,7 +167,7 @@ pub fn draw_chrome(fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts, view: &Ch
     }
     let board = board_rect(view.era, size, view.status.is_some(), view.maximized);
     if let Some(status) = view.status {
-        status_line(fb, board, status, c.luna);
+        status_line(fb, board, status, c);
     }
     board
 }
