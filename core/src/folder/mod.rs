@@ -1850,6 +1850,8 @@ impl FolderWindow {
     pub fn set_view_mode(&mut self, mode: ViewMode) {
         let mode = match mode {
             ViewMode::Tiles if self.is_seven() && !self.files && !self.bin => ViewMode::Tiles,
+            // (its Libraries page has the one view it opened in)
+            _ if self.view.seven_libraries() => ViewMode::Tiles,
             ViewMode::Large => ViewMode::Large,
             _ if self.is_seven() => ViewMode::Details,
             _ => mode,
@@ -3395,7 +3397,7 @@ impl Form for FolderWindow {
                 let hit = self.view.press(&font, x, y, IconButton::Left, mods);
                 self.first_press = hit.and_then(|i| self.view.items.get(i)).map(|item| item.id.clone());
                 self.slow_rename = match (before, hit) {
-                    (Some(b), Some(i)) if b == i && had_keyboard && !mods.ctrl && !mods.shift && !self.view.icon_rect(i).contains(x, y) => {
+                    (Some(b), Some(i)) if b == i && had_keyboard && !mods.ctrl && !mods.shift && self.view.on_name(&font, i, x, y) => {
                         self.view.items.get(i).map(|item| (item.id.clone(), x, y))
                     }
                     _ => None,

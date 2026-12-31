@@ -5896,7 +5896,7 @@ fn paint_bar(bar: HWND) {
             let launch = app.seven_launch.as_ref().and_then(|(link, at)| {
                 let k = links.iter().position(|l| l == link).filter(|&k| tasks_of[k].is_none())?;
                 let ms = at.elapsed().as_millis().min(u32::MAX as u128) as u32;
-                (ms < bevel_core::seven::LAUNCH_END_MS).then(|| (k, bevel_core::seven::launch_look(ms)))
+                (ms < bevel_core::seven::LAUNCH_END_MS).then_some((k, ms))
             });
             if launch.is_none() {
                 app.seven_launch = None;
@@ -7355,11 +7355,19 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER if wparam == LAUNCH => {
             // The feedback is over once the paint found its slot taken by a window, or its time up.
-            if with_app(|app| app.seven_launch.is_none()).unwrap_or(true) {
+            let since = with_app(|app| app.seven_launch.as_ref().map(|(_, at)| at.elapsed().as_millis())).flatten();
+            if since.is_none() {
                 crate::frame::stop(bar, LAUNCH);
             }
-            // SAFETY: our own window.
-            unsafe { InvalidateRect(bar, null(), 0) };
+            // Between the light's end and the frame's going out nothing moves: no painting then
+            // (four seconds of it at every frame before 2026-12-30). A window taking the slot has
+            // the bar painted by itself.
+            use bevel_core::seven::{LAUNCH_HOLD_MS, LAUNCH_LIT_MS};
+            let still = since.is_some_and(|ms| (u128::from(LAUNCH_LIT_MS) + 100..u128::from(LAUNCH_HOLD_MS)).contains(&ms));
+            if !still {
+                // SAFETY: our own window.
+                unsafe { InvalidateRect(bar, null(), 0) };
+            }
             return 0;
         }
         WM_TIMER if wparam == GLOW => {

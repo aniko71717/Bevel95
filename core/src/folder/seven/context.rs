@@ -1,8 +1,7 @@
 //! A Windows 7 popup belongs to the row pressed, even if a reader returns
 //! while the mouse is down. No list index is kept across the menu loop.
 use super::navigation::{PaneTarget, Zone};
-use super::{Effect, FolderWindow, Hit, IconButton, IconMods, Part, ROW_H, font};
-use crate::desktop_icons::ViewMode;
+use super::{Effect, FolderWindow, Hit, IconButton, IconMods, Part, font};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -82,21 +81,6 @@ impl FolderWindow {
         vec![effect]
     }
 
-    fn context_hit(&self, x: i32, y: i32) -> Option<usize> {
-        if self.view.mode() != ViewMode::Details {
-            return self.view.hit(font(), x, y);
-        }
-        // The Date, Type and Size columns belong to the same item. Use
-        // the scrolled origin and the row height of the actual list.
-        let first = self.view.cell(0);
-        let dy = y - first.y;
-        if dy < 0 || x < first.x || x >= first.x + self.view.columns.iter().take(4).sum::<i32>() {
-            return None;
-        }
-        let row = (dy / ROW_H) as usize;
-        (row < self.view.items.len()).then_some(row)
-    }
-
     pub(in crate::folder) fn seven_context_button(
         &mut self,
         part: Option<Part>,
@@ -136,7 +120,8 @@ impl FolderWindow {
             if !self.rows_area().contains(x, y) {
                 return vec![];
             }
-            let hit = self.context_hit(x, y);
+            // (the whole row in Details, as the left button's)
+            let hit = self.view.hit(font(), x, y);
             if down {
                 self.view.press_hit(font(), (x, y), IconButton::Right, IconMods::default(), hit);
             } else if hit != self.view.focus.filter(|&i| self.view.is_selected(i)) {

@@ -116,7 +116,18 @@ fn wrap_within(font: &Font, text: &str, width: i32) -> Vec<String> {
 impl Desktop {
     /// My Computer in XP's window, shown in groups.
     pub(super) fn grouped(&self) -> bool {
-        (self.xp_window || self.seven_window) && self.details == super::Columns::MyComputer
+        (self.xp_window || self.seven_window) && self.details == super::Columns::MyComputer && !self.seven_libraries
+    }
+
+    pub(crate) fn seven_libraries(&self) -> bool {
+        self.seven_libraries
+    }
+
+    /// Windows 7's Libraries page or not (`folder::seven::places`): its tiles lie under a title.
+    pub(crate) fn set_seven_libraries(&mut self, on: bool) {
+        if std::mem::replace(&mut self.seven_libraries, on) != on && self.mode == ViewMode::Tiles {
+            self.relayout();
+        }
     }
 
     fn plain_tile_columns(&self) -> usize {
@@ -127,6 +138,12 @@ impl Desktop {
     /// top), in item order.
     pub(super) fn tile_layout(&self) -> TileLayout {
         let n = self.items.len();
+        if self.seven_libraries {
+            use crate::folder::seven::places::{TILE_STEP, TILES_LEFT, TILES_TOP};
+            let cols = ((self.area.w - TILES_LEFT) / TILE_STEP.0).max(1) as usize;
+            let cell = |i: usize| (TILES_LEFT + (i % cols) as i32 * TILE_STEP.0, TILES_TOP + (i / cols) as i32 * TILE_STEP.1);
+            return ((0..n).map(cell).collect(), Vec::new());
+        }
         if !self.grouped() {
             let cols = self.plain_tile_columns();
             return ((0..n).map(|i| ((i % cols) as i32 * TILE_W, (i / cols) as i32 * TILE_H)).collect(), Vec::new());
@@ -162,7 +179,7 @@ impl Desktop {
     /// Both the picture and the wrapped label fit inside their tile. Only that item needs
     /// its text measured. Group headings break the grid, so use the actual cells there.
     pub(super) fn tile_hit(&self, font: &Font, x: i32, y: i32) -> Option<usize> {
-        let i = if self.tile_heads.is_empty() {
+        let i = if self.tile_heads.is_empty() && !self.seven_libraries {
             let dx = x.checked_sub(self.area.x)?;
             let dy = y.checked_sub(self.area.y)?;
             let cols = self.plain_tile_columns();
@@ -182,7 +199,7 @@ impl Desktop {
     /// Groups break row order, so their cells are checked individually.
     pub(super) fn tile_rows(&self, region: Rect) -> std::ops::Range<usize> {
         let n = self.items.len();
-        if self.tile_heads.is_empty() {
+        if self.tile_heads.is_empty() && !self.seven_libraries {
             let cols = self.plain_tile_columns();
             let first = ((region.y - self.area.y).max(0) / TILE_H) as usize;
             let end = ((region.bottom() - self.area.y).max(0) as usize).div_ceil(TILE_H as usize);

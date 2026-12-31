@@ -459,6 +459,15 @@ pub(crate) const ENTRIES: &[Entry] = &[
     seven("seven/folder-large", include_bytes!("../assets/seven/folder-large.rgba")),
     seven("seven/folder-drives", include_bytes!("../assets/seven/folder-drives.rgba")),
     seven("seven/folder-drives-hd", include_bytes!("../assets/seven/folder-drives-hd.rgba")),
+    // The places' pictures in Windows 7's Explorer (`folder::seven::places`), straight RGBA from
+    // imageres.dll, 16, 48 and 256 pixels: the four libraries (Documents, Music, Pictures, Videos),
+    // Computer, the Recycle Bin full and empty, the Documents folder (icon groups 1002, 1004, 1003, 1005, 109, 54, 55, 112).
+    seven("seven/folder-places-16", include_bytes!("../assets/seven/folder-places-16.rgba")),
+    seven("seven/folder-places-48", include_bytes!("../assets/seven/folder-places-48.rgba")),
+    seven("seven/folder-places-hd", include_bytes!("../assets/seven/folder-places-hd.rgba")),
+    // The warning of Windows 7's "permanently delete these items?" (`delete_seven`): 256 x 256
+    // straight RGBA, imageres.dll icon group 84.
+    seven("seven/warning-hd", include_bytes!("../assets/seven/warning-hd.rgba")),
     seven("seven/folder-aero-glow", include_bytes!("../assets/seven/folder-aero-glow.rgba")),
     seven("seven/folder-back", include_bytes!("../assets/seven/folder-back.rgba")),
     seven("seven/folder-forward", include_bytes!("../assets/seven/folder-forward.rgba")),

@@ -434,7 +434,7 @@ fn show(hwnd: HWND, title: &str, text: &str) {
     } else {
         confirm::Place::plain(look, era, Kind::Owned { owner: null_mut() }, super::work_area(None))
     };
-    confirm::show_message(place, title, text);
+    confirm::show_message(super::seven_window::in_frame(place), title, text);
 }
 
 fn message_box(hwnd: HWND, text: &str) {

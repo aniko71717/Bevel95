@@ -736,6 +736,8 @@ fn build(owner: HWND, program: Program, places: Vec<Place>, previous: HWND, moti
     LIST.store(hwnd as usize, Ordering::SeqCst);
     let aero = aero.map(|(opaque, screen)| {
         let asked = crate::glass::glass_over(BAR_HWND.load(Ordering::SeqCst) as HWND, hwnd, WM_GLASS, rect, &monitor, color, clear, factor);
+        // (and again whenever what is behind it changes, while it is open)
+        crate::glass::keep_fresh(hwnd, hwnd, WM_GLASS, rect, &monitor, color, clear, factor);
         (asked.map_or(opaque, |(g, _)| g), screen)
     });
     let shown = motion.map_or(1.0, |(opening, at)| jump::shown(opening, at.elapsed().as_secs_f32() * 1000.0));
@@ -818,6 +820,7 @@ pub fn close() {
 /// The glass behind the list was read: laid behind it, painted again (at rest; moving, the next
 /// step shows it).
 fn glass_arrived() {
+    let began = Instant::now();
     let Some((monitor, color, clear)) = crate::bar::with_app(|app| (app.monitor, app.seven_color, app.seven_transparency)) else { return };
     let resting = with_open(|o| {
         let (_, screen) = o.aero.as_ref()?;
@@ -830,6 +833,9 @@ fn glass_arrived() {
     .flatten();
     if resting == Some(true) {
         present(255);
+        if let Some(hwnd) = with_open(|o| o.hwnd) {
+            crate::glass::painted(hwnd, began);
+        }
     }
 }
 

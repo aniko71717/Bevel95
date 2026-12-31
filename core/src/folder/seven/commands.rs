@@ -156,6 +156,9 @@ impl FolderWindow {
         let open_icon = if folder { 3 } else { 4 };
         let group: &'static [Button] = match &s.place {
             Place::MyComputer => &[Organize, System, Uninstall, Map],
+            // (Share with and New library, greyed in the reference's place, are left out)
+            Place::Libraries if first.is_some() => &[Organize, Open],
+            Place::Libraries => &[Organize],
             Place::RecycleBin if self.view.items.is_empty() => &[Organize],
             Place::RecycleBin if first.is_some() => &[Organize, Empty, Restore],
             Place::RecycleBin => &[Organize, Empty],

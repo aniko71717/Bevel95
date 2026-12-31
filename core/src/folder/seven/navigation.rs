@@ -15,7 +15,9 @@ use crate::{
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const FAV: &str = "::7-favorites";
-const LIB: &str = "::7-libraries";
+pub const LIB: &str = "::7-libraries";
+/// The pane's picture of Libraries (`art7::TREE_ICONS`), in the address bar too.
+pub(super) const LIB_PICTURE: i32 = 2;
 pub const PC: &str = "::my-computer";
 pub const NET: &str = "::7-network";
 pub const LINKS: &str = "::7-links";
@@ -111,7 +113,7 @@ impl Navigation {
         let (role, place) = match node.id.as_str() {
             PC => (Role::Computer, Some(Place::MyComputer)),
             DESK => (Role::Favorite, Some(Place::Desktop)),
-            LIB => (Role::Libraries, None),
+            LIB => (Role::Libraries, Some(Place::Libraries)),
             NET => (Role::Network, None),
             RECENT => (Role::Recent, None),
             id => {
@@ -204,6 +206,7 @@ impl Navigation {
         let mut chosen = self.tree.find(PC).unwrap();
         match place {
             Place::Desktop => chosen = self.tree.find(DESK).unwrap(),
+            Place::Libraries => chosen = self.tree.find(LIB).unwrap(),
             Place::Folder(path) => {
                 let path = path.to_lowercase();
                 for &i in self.slots.iter().flatten() {
@@ -271,7 +274,10 @@ impl Navigation {
         let dest = match n.id.as_str() {
             PC => Place::MyComputer,
             DESK => Place::Desktop,
-            LIB | NET => {
+            // (GitHub issue 113, 5: only its small arrow opens and closes it, before it did both)
+            LIB => Place::Libraries,
+            // (Bevel95 has no Network page: the name opens and closes the mapped drives under it)
+            NET => {
                 self.toggle(i, page);
                 return None;
             }
@@ -706,7 +712,7 @@ fn picture(id: &str, kind: NodeKind) -> Option<i32> {
     Some(match id {
         FAV => 0,
         RECENT => 1,
-        LIB => 2,
+        LIB => LIB_PICTURE,
         NET => 7,
         // The shell's small image list rounds colours differently from
         // the address bar, including on fully opaque pixels.

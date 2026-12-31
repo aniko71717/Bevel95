@@ -277,25 +277,103 @@ pub struct Slot {
     pub light: Option<Light>,
     /// The program's progress on its button (ITaskbarList3).
     pub progress: Option<Progress>,
-    /// A pinned program just started from its slot, before its window shows: how lit Windows 7's
-    /// launch feedback is, 0 to 255 (`launch_look`).
-    pub launch: u8,
+    /// A pinned program just started from its slot, before its window shows: Windows 7's launch
+    /// feedback (`Launch`).
+    pub launch: Option<Launch>,
 }
 
-/// Windows 7's feedback on a pinned slot clicked to start its program, `ms` after the click: the
-/// button in front's frame (state 4) lights up and holds until the program's first window takes
-/// the slot, else goes out after `LAUNCH_HOLD_MS`. Measured on the contributor's VM at 100% (a pinned
-/// program with no window, 2026-12-10): from 250 ms it lights up, nearly whole by 890 ms, slowing
-/// down; it holds, and from 5050 ms goes out evenly in 1050 ms. 0: nothing shows (over).
+/// Windows 7's feedback on a pinned slot clicked to start its program (GitHub issue 113: "it should
+/// blink and then the app should open"): how long after the click, and what it is drawn with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Launch {
+    /// Milliseconds since the click.
+    pub ms: u32,
+    /// The light's colour, 0xRRGGBB: the slot's picture's (`hot_colour`).
+    pub colour: u32,
+    /// The frame that stands in the light: the button in front's (Aero, measured on the
+    /// contributor's VM) or a running one's (Windows 7 Basic, exact on the Reference PC).
+    pub front: bool,
+}
+
+/// How much of the launch feedback's frame shows, 0 to 255, `ms` after the click: it comes with the
+/// light (from 134 ms, whole at 225), holds until the program's first window takes the slot, else
+/// goes out from `LAUNCH_HOLD_MS` evenly in 1050 ms. Measured at 100% on the contributor's VM (Aero, 2026-12-10:
+/// the hold and the end) and on the Reference PC (Basic, 2026-12-30: the same end, and that what
+/// was first taken for a slow coming of the frame is the light going off it). 0: nothing shows.
 pub fn launch_look(ms: u32) -> u8 {
     let t = ms as f32;
-    let lit = if t < LAUNCH_HOLD_MS as f32 {
-        let p = ((t - 250.0) / 640.0).clamp(0.0, 1.0);
-        1.0 - (1.0 - p) * (1.0 - p)
+    let lit = if ms < LAUNCH_HOLD_MS {
+        ((t - 134.0) / 91.0).clamp(0.0, 1.0)
     } else {
         1.0 - ((t - LAUNCH_HOLD_MS as f32) / 1050.0).min(1.0)
     };
     (lit * 255.0).round() as u8
+}
+
+/// The launch light: at each time (ms after the click), at every 4 pixels from its middle, the
+/// share of the colour and of white, in hundredths. Measured on the Windows 7 Reference PC at 100%
+/// (Internet Explorer's button, 85 pictures a second; what is left over is under half a level): a
+/// white spot low in the button that blooms over all of it in the picture's colour, then shrinks and
+/// dims in nine tenths of a second.
+const LAUNCH_LIGHT: [(u32, [(u8, u8); 11]); 14] = [
+    (134, [(0, 0); 11]),
+    (164, [(3, 95), (24, 74), (48, 48), (64, 20), (78, 1), (68, 0), (54, 0), (37, 0), (25, 0), (19, 0), (11, 0)]),
+    (225, [(0, 97), (10, 86), (21, 75), (33, 58), (45, 50), (55, 37), (63, 26), (69, 17), (75, 8), (78, 1), (69, 0)]),
+    (276, [(1, 94), (9, 81), (24, 68), (32, 56), (46, 44), (54, 32), (61, 20), (68, 11), (72, 4), (72, 0), (63, 0)]),
+    (350, [(0, 86), (7, 73), (22, 62), (32, 48), (45, 36), (53, 23), (61, 15), (66, 6), (68, 0), (63, 0), (52, 0)]),
+    (425, [(2, 73), (9, 64), (23, 54), (33, 42), (45, 29), (52, 16), (58, 7), (62, 1), (58, 0), (50, 0), (40, 0)]),
+    (493, [(0, 65), (10, 59), (23, 46), (32, 35), (43, 22), (51, 10), (55, 3), (55, 0), (47, 0), (40, 0), (28, 0)]),
+    (602, [(0, 55), (11, 49), (23, 37), (32, 23), (41, 13), (47, 1), (47, 0), (40, 0), (32, 0), (23, 0), (16, 0)]),
+    (698, [(1, 47), (10, 40), (23, 28), (31, 14), (40, 6), (40, 0), (34, 0), (25, 0), (16, 0), (13, 0), (10, 0)]),
+    (761, [(1, 42), (12, 34), (22, 21), (29, 8), (36, 0), (31, 0), (23, 0), (14, 0), (11, 0), (7, 0), (5, 0)]),
+    (851, [(2, 32), (10, 24), (21, 12), (28, 3), (26, 0), (17, 0), (10, 0), (7, 0), (4, 0), (2, 0), (0, 0)]),
+    (934, [(1, 24), (10, 15), (20, 4), (19, 0), (11, 0), (6, 0), (3, 0), (1, 0), (0, 0), (0, 0), (0, 0)]),
+    (1024, [(1, 13), (10, 5), (13, 0), (5, 0), (1, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]),
+    (LAUNCH_LIT_MS, [(0, 0); 11]),
+];
+/// When the launch light is out: from here to `LAUNCH_HOLD_MS` nothing of the feedback moves.
+pub const LAUNCH_LIT_MS: u32 = 1130;
+/// The launch light's middle, below the top of a bar `HEIGHT` high (across, the frame's middle).
+const LAUNCH_MIDDLE_Y: f32 = 36.5;
+
+/// The launch light's shares (`LAUNCH_LIGHT`) at `ms`, between the times measured. None: no light.
+fn launch_shares(ms: u32) -> Option<[(f32, f32); 11]> {
+    let k = LAUNCH_LIGHT.windows(2).position(|w| (w[0].0..w[1].0).contains(&ms))?;
+    let ((t0, a), (t1, b)) = (LAUNCH_LIGHT[k], LAUNCH_LIGHT[k + 1]);
+    let t = (ms - t0) as f32 / (t1 - t0) as f32;
+    let mix = |x: u8, y: u8| (f32::from(x) * (1.0 - t) + f32::from(y) * t) / 100.0;
+    Some(std::array::from_fn(|i| (mix(a[i].0, b[i].0), mix(a[i].1, b[i].1))))
+}
+
+/// Lays the launch light over the frame `w` wide at 1x column `x0` of a bar `h` 1x pixels high
+/// painted at `s` screen pixels to one, in the screen columns `from..to`: over the frame, under the
+/// picture, the frame's outer pixel left alone.
+pub(crate) fn paint_launch_light(fb: &mut Framebuffer, launch: Launch, (x0, w, h): (i32, i32, i32), s: f32, (from, to): (i32, i32)) {
+    let Some(shares) = launch_shares(launch.ms) else { return };
+    let colour = [(launch.colour >> 16) & 0xFF, (launch.colour >> 8) & 0xFF, launch.colour & 0xFF].map(|c| c as f32);
+    let (mx, my) = (w as f32 / 2.0, LAUNCH_MIDDLE_Y + (h - HEIGHT) as f32);
+    for fy in 0..fb.height {
+        let y = (fy as f32 + 0.5) / s;
+        if y < 1.0 || y >= (h - 1) as f32 {
+            continue;
+        }
+        for fx in from.max(0)..to.min(fb.width) {
+            let x = (fx as f32 + 0.5) / s - x0 as f32;
+            if x < 1.0 || x >= (w - 1) as f32 {
+                continue;
+            }
+            let r = (((x - mx).powi(2) + (y - my).powi(2)).sqrt() / 4.0).min(9.999);
+            let (i, t) = (r as usize, r.fract());
+            let tint = shares[i].0 * (1.0 - t) + shares[i + 1].0 * t;
+            let white = shares[i].1 * (1.0 - t) + shares[i + 1].1 * t;
+            let dst = fb.get(fx, fy);
+            let channel = |c: f32, shift: u32| {
+                let d = ((dst >> shift) & 0xFF) as f32;
+                (d + (c - d) * tint + (255.0 - d) * white).round().clamp(0.0, 255.0) as u32
+            };
+            fb.set(fx, fy, 0xFF00_0000 | channel(colour[0], 16) << 16 | channel(colour[1], 8) << 8 | channel(colour[2], 0));
+        }
+    }
 }
 
 /// When the launch feedback starts going out if no window came (ms after the click).
@@ -400,7 +478,15 @@ pub fn hot_colour(icon: &Icon) -> u32 {
 impl Slot {
     /// A slot of `kind` with its picture: one window, not under the pointer.
     pub fn new(kind: SlotKind, icon: Option<Icon>) -> Slot {
-        Slot { kind, icon, windows: 1, hot: false, pressed: false, flashing: false, flash: None, light: None, progress: None, launch: 0 }
+        Slot { kind, icon, windows: 1, hot: false, pressed: false, flashing: false, flash: None, light: None, progress: None, launch: None }
+    }
+
+    /// The launch feedback showing now, and how much of its frame: a pinned slot's, not while it is
+    /// held down. It stands in place of the pointer's frame (Windows 7 showed it with the pointer
+    /// still on the slot, where every click leaves it; before 2026-12-30 the pointer's frame hid it).
+    pub fn launching(&self) -> Option<(Launch, u8)> {
+        let launch = self.launch.filter(|_| self.kind == SlotKind::Pinned && !self.pressed)?;
+        Some((launch, launch_look(launch.ms))).filter(|&(_, lit)| lit > 0)
     }
 
     /// The task button picture's state (1014: 1 running, 2 under the pointer, 3 pressed, 4 in
@@ -903,16 +989,18 @@ fn paint_slot(fb: &mut Framebuffer, dpi: Dpi, slot: &Slot, r: Rect) {
     } else if let Some(light) = slot.light {
         paint_light(fb, light, r.x, frame_w, r.h);
     }
-    if let Some(state) = slot.frame_state() {
-        lay_stretched(fb, BUTTON_PIC, SLOT_W, state, r.x, frame_w, r.h);
-    } else if slot.launch > 0 {
-        // The launch feedback: the frame in front, faded (`launch_look`).
+    if let Some((launch, lit)) = slot.launching() {
+        // The launch feedback: its frame, and the light over it.
+        let state = if launch.front { 3 } else { 0 };
         for y in 0..r.h {
-            let sy = 3 * HEIGHT + row_of(y, r.h, 3, 3);
+            let sy = state * HEIGHT + row_of(y, r.h, 3, 3);
             for dx in 0..frame_w {
-                fb.over_premultiplied(r.x + dx, y, mix(0, px(BUTTON_PIC.bytes(), SLOT_W, stretch_index(dx, frame_w, SLOT_W, 3, 3), sy), slot.launch));
+                fb.over_premultiplied(r.x + dx, y, mix(0, px(BUTTON_PIC.bytes(), SLOT_W, stretch_index(dx, frame_w, SLOT_W, 3, 3), sy), lit));
             }
         }
+        paint_launch_light(fb, launch, (r.x, frame_w, r.h), 1.0, (r.x, r.x + frame_w));
+    } else if let Some(state) = slot.frame_state() {
+        lay_stretched(fb, BUTTON_PIC, SLOT_W, state, r.x, frame_w, r.h);
     }
     if slot.windows >= 2 {
         let edge = if slot.windows == 2 { 2 } else { 3 };
@@ -1339,15 +1427,47 @@ mod tests {
         assert!(cols(Progress::Indeterminate(0)).is_empty());
     }
 
-    /// Measured on the contributor's VM: the launch feedback is dark at the click, about half lit at
-    /// 476 ms and four fifths at 628, whole until 5050 ms, half out at 5575, out at 6100.
+    /// Measured on two PCs: the launch feedback's frame is dark at the click, whole at 225 ms until
+    /// 5050 ms, half out at 5575, out at 6100.
     #[test]
     fn launch_feedback_follows_the_measured_timing() {
-        assert_eq!((launch_look(0), launch_look(250)), (0, 0));
-        assert!((110..=170).contains(&launch_look(476)) && (190..=230).contains(&launch_look(628)));
-        assert_eq!((launch_look(890), launch_look(5050)), (255, 255));
+        assert_eq!((launch_look(0), launch_look(134)), (0, 0));
+        assert!((75..=95).contains(&launch_look(164)));
+        assert_eq!((launch_look(225), launch_look(890), launch_look(5050)), (255, 255, 255));
         assert!((120..=135).contains(&launch_look(5575)));
         assert_eq!(launch_look(LAUNCH_END_MS), 0);
+    }
+
+    /// GitHub issue 113, 1: a started program's slot blinks in its picture's colour. The Windows 7
+    /// Reference PC's own pixels (Internet Explorer's slot, Basic, the light at its strongest: 225 ms
+    /// after the click), over the same slot's frame at rest there: within 6 levels.
+    #[test]
+    fn the_launch_light_is_the_reference_pcs() {
+        let launch = Launch { ms: 225, colour: 0x2A90CC, front: false };
+        for (x, y, rest, want) in [
+            // (the middle of the spot, 9 and 19 pixels to its left, near the left edge and the top)
+            (29, 36, 0xA2BBD6, 0xFEFEFE),
+            (20, 36, 0x99AFC9, 0xBDDCEE),
+            (10, 36, 0x8DA2B9, 0x81BBDE),
+            (6, 15, 0x899DB4, 0x52A0D0),
+            (54, 25, 0xA7C0DC, 0x62AAD9),
+        ] {
+            let mut fb = Framebuffer::new(60, HEIGHT, 0xFF00_0000 | rest);
+            paint_launch_light(&mut fb, launch, (0, 60, HEIGHT), 1.0, (0, 60));
+            let got = fb.get(x, y);
+            for shift in [16, 8, 0] {
+                let (g, w) = ((got >> shift) & 0xFF, (want >> shift) & 0xFF);
+                assert!(g.abs_diff(w) <= 6, "at {x},{y}: {got:08X}, the Reference PC {want:06X}");
+            }
+        }
+        // Out after a second; and it takes the place of the pointer's frame, never of a held one.
+        let mut fb = Framebuffer::new(60, HEIGHT, 0xFF10_2030);
+        paint_launch_light(&mut fb, Launch { ms: LAUNCH_LIT_MS, ..launch }, (0, 60, HEIGHT), 1.0, (0, 60));
+        assert!(fb.pixels.iter().all(|&p| p == 0xFF10_2030));
+        let mut slot = Slot { launch: Some(launch), hot: true, ..Slot::new(SlotKind::Pinned, None) };
+        assert_eq!(slot.launching(), Some((launch, 255)));
+        slot.pressed = true;
+        assert_eq!(slot.launching(), None);
     }
 
     /// Measured on the contributor's VM: a flash lights at once and holds, dims to half the orange
@@ -1368,7 +1488,7 @@ mod tests {
     fn slots_take_the_themes_states() {
         let s = |kind, hot, pressed, flashing: bool| {
             let flash = flashing.then_some(Flash { on: true, ms: 0 });
-            Slot { kind, icon: None, windows: 1, hot, pressed, flashing: false, flash, light: None, progress: None, launch: 0 }.frame_state()
+            Slot { kind, icon: None, windows: 1, hot, pressed, flashing: false, flash, light: None, progress: None, launch: None }.frame_state()
         };
         assert_eq!(s(SlotKind::Pinned, false, false, false), None);
         assert_eq!(s(SlotKind::Pinned, true, false, false), Some(9));

@@ -3784,3 +3784,15 @@ A search's results take the files' place in details view (Name, In Folder, Size,
 | `balloon` | 180 x 40 | `srchasst` folder or `shell32.dll` |
 
 Rover (presumed `srchasst\chars\rover.acs`): 80 x 80, 110 ms a frame in the supplied WebM clips (not read from the `.acs`); frames: arrive 20, greet 8, hide 29, idle 1, searching 15, start-search 13, stop-search 23, trick1 33, trick2 25, trick3 23, trick4 36, trick5 25, trick6 20, trick7 21. `balloon` is the supplied picture reduced to 180 x 40, as `search-panel.css` sized it.
+## Windows 7: the starting button, Explorer's rows, Libraries, Delete (2026-12-30, the Windows 7 Reference PCs)
+
+- **A pinned button's start**: the light seen from about 134 ms, strongest at 225 ms, gone at about 1.1 s; the frame holds to
+  5,050 ms and fades in 1,050 ms.
+- **Details, a row**: from the list's edge to 3 px before the last column's end. Pointed at: frame B8D6FB, fill FAFCFD to
+  EBF3FD; selected: 7DA2CE, EBF4FD to C1DBFC. The selection rectangle: border 3399FF, over FCFCFC A8CAEC.
+- **Libraries**: "Libraries" 006E12, the line under it 5A6779, the rule D6E5F5 at 55 px; tiles 250 x 52, the first at
+  (15, 62), 254 across and 56 down; the type 6D6D6D. PROVISIONAL: the title in 15 px letters (Windows 7's about 20), the plain
+  ground where Windows 7's was a pale blue at the top.
+- **Delete** (client): one item 480 x 210, several 480 x 79; the question at (60, 12), the name at (190, 38), lines 15
+  apart, the picture 120 px at (62, 37), the small one 38 px at (11, 10) (PROVISIONAL: Windows stretched it to about 37 x 39);
+  Yes and No 87 x 24 at x 276 and 377, y 173 or 42.

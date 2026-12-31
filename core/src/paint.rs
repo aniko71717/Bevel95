@@ -85,8 +85,8 @@ pub struct Bar {
     /// Windows 7's bar style: each task's progress on its button (by the index into `tasks`).
     pub task_progress: Vec<Option<crate::seven::Progress>>,
     /// Windows 7's launch feedback: the pinned program (an index into `pinned`) just started from
-    /// its slot, and how lit (`seven::launch_look`).
-    pub seven_launch: Option<(usize, u8)>,
+    /// its slot, and how many milliseconds ago (`seven::Launch`).
+    pub seven_launch: Option<(usize, u32)>,
     /// Windows 7's bar style: each task's flashing (by the index into `tasks`).
     pub task_flash: Vec<Option<crate::seven::Flash>>,
     /// The 7 bar's measures (96 DPI: every size is them times the size).

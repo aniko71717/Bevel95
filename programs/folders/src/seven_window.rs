@@ -49,6 +49,26 @@ pub(super) fn dress(form: &mut FolderWindow, place: Place) {
     form.set_seven(frame, place);
 }
 
+/// A question or message of the 7 windows in Windows 7's frame, with its dialogs' letters (before
+/// 2026-12-30 it came in the classic frame: GitHub issue 113). Every other look's as it is.
+pub(super) fn in_frame(place: ConfirmPlace) -> ConfirmPlace {
+    let Some(st) = STYLE.get() else { return place };
+    let mut look = place.look;
+    look.theme = bevel_core::theme::WIN7_DIALOGS;
+    look.regular = bevel_core::text::tahoma_cleartype(false).clone();
+    look.bold = bevel_core::text::tahoma_cleartype(true).clone();
+    // (one colour, never read from the screen: as the bar's dialogs)
+    let glass = Glass {
+        glass: Framebuffer::new(1, 1, st.color.opaque()),
+        at: (0, 0),
+        screen: (1, 1),
+        basic: !st.aero,
+        vista: false,
+        active: true,
+    };
+    ConfirmPlace { look, seven: Some(glass), ..place }
+}
+
 pub(super) fn click(hwnd: HWND, hit: Hit) {
     if hit == Hit::Refresh {
         run(hwnd, Command::Shared(D::Refresh), false);
@@ -118,6 +138,16 @@ pub(super) fn pane_rows(era: Era, id: &str) -> Option<Vec<NodeSpec>> {
     if !matches!(id, PC | NET) {
         return tree_rows(era, id);
     }
+    pane_drives(era, id)
+}
+
+/// The rows under Libraries' arrow in the address bar.
+pub(super) fn library_rows() -> Vec<NodeSpec> {
+    library_folders().map(|(name, path)| NodeSpec { id: path, name: name.into(), kind: NodeKind::PlaceFolder, has_rows: false, hidden: false }).collect()
+}
+
+fn pane_drives(era: Era, id: &str) -> Option<Vec<NodeSpec>> {
+    use bevel_core::folder::seven::navigation::{NET, PC};
     let snapshot = read_my_computer(era, true);
     // Network can show known mappings without running network discovery.
     // Its links have distinct ids from the same drives under Computer.
@@ -129,6 +159,47 @@ pub(super) fn pane_rows(era: Era, id: &str) -> Option<Vec<NodeSpec>> {
         let path = if id == NET { format!("::7-share:{}", item.id) } else { item.id };
         Some(NodeSpec { id: path, name: item.name, kind: NodeKind::Drive(kind), has_rows: id == PC, hidden: false })
     }).collect())
+}
+
+/// The four libraries' folders, as Windows names them now (a redirected one too).
+fn library_folders() -> impl Iterator<Item = (&'static str, String)> {
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
+    let ids = [FOLDERID_Documents, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos];
+    seven::places::LIBRARIES.into_iter().zip(ids).filter_map(|(name, id)| Some((name, shell::known_folder(&id)?.to_string_lossy().into_owned())))
+}
+
+/// What the Libraries page holds (a reading thread's work): places, never files, so that nothing the
+/// person can do to them there reaches the folders themselves but opening them and dropping into none.
+pub(super) fn read_libraries() -> Snapshot {
+    let items = library_folders().map(|(name, path)| seven::places::library_item(name, path)).collect();
+    Snapshot { items, hidden: 0, total_size: 0, spaces: HashMap::new(), free: None, attributes: HashMap::new(), origins: HashMap::new() }
+}
+
+/// Whether the Recycle Bin held anything when last asked. Asked on a thread of its own, at most once
+/// in five seconds and one asking at a time: the Desktop's listing never waits for it (it asks every
+/// drive), and shows the bin anew when the answer changed (the review of 2026-12-31, 7).
+pub(super) fn bin_full() -> bool {
+    static FULL: AtomicBool = AtomicBool::new(false);
+    static ASKING: AtomicBool = AtomicBool::new(false);
+    use std::time::Instant;
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) && !ASKING.swap(true, Ordering::SeqCst) {
+        *last = Some(Instant::now());
+        let asked = bevel_winkit::worker::spawn("recycle bin state", || {
+            FULL.store(file_ops::recycle_bin_count() > 0, Ordering::SeqCst);
+            ASKING.store(false, Ordering::SeqCst);
+        });
+        if asked.is_err() {
+            ASKING.store(false, Ordering::SeqCst);
+        }
+    }
+    FULL.load(Ordering::SeqCst)
+}
+
+/// The desktop's own icons in the 7 window's Desktop folder; the Recycle Bin `full` or not.
+pub(super) fn desktop_places(era: Era, full: bool) -> Vec<Item> {
+    bevel_core::desktop_icons::system_icons(era).iter().map(|&s| seven::places::desktop_item(s, full)).collect()
 }
 
 // One worker for the process. Keep at most the latest request per live window,

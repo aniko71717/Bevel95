@@ -901,7 +901,8 @@ impl Desktop {
         match (self.details, k) {
             (_, 0) => item.name.clone(),
             (crate::desktop_icons::Columns::Folder, 1) => {
-                if item.folder {
+                // (Windows 7's Desktop folder gives its own icons no size: their type is "System Folder")
+                if item.folder || (self.seven_window && matches!(item.picture, crate::desktop_icons::Picture::System(_))) {
                     String::new()
                 } else {
                     kb_text(self.era, item.size)

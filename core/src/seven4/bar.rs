@@ -769,10 +769,12 @@ fn draw(fb: &mut Framebuffer, rec: &Recorded, scale: Scale, letters: Letters, cl
         } else if let Some(light) = slot.light {
             paint_light(fb, light, r.x, fw, scale, clip);
         }
-        if let Some(state) = slot.frame_state() {
+        if let Some((launch, lit)) = slot.launching() {
+            lay_button(fb, if launch.front { 3 } else { 0 }, frame, scale, lit, clip);
+            let (from, to) = (scale.at(r.x).max(clip.x), scale.at(r.x + fw).min(clip.right()));
+            seven::paint_launch_light(fb, launch, (r.x, fw, seven::HEIGHT), scale.quarters() as f32 / 4.0, (from, to));
+        } else if let Some(state) = slot.frame_state() {
             lay_button(fb, state - 1, frame, scale, 255, clip);
-        } else if slot.launch > 0 {
-            lay_button(fb, 3, frame, scale, slot.launch, clip);
         }
         if slot.windows >= 2 {
             let edge = if slot.windows == 2 { 1 } else { 2 };

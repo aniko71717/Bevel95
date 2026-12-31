@@ -199,11 +199,16 @@ enum Shows {
     /// Windows' own Recycle Bin, read and changed only through the shell (`winkit::recycle`), in
     /// the 95, 98 and 2000 looks (under XP and 7 it opens Windows' own window, as before).
     RecycleBin,
+    /// Windows 7's Libraries, under its style only (`core::folder::seven::places`): four places that
+    /// open the person's own Documents, Music, Pictures and Videos.
+    Libraries,
     Folder(PathBuf),
 }
 
 /// The Desktop's id (as the place a window shows).
 const DESKTOP: &str = "::desktop";
+/// Libraries' id (the 7 pane's).
+const LIBRARIES: &str = bevel_core::folder::seven::navigation::LIB;
 
 impl Shows {
     /// The key it is remembered and found by: the path in lower case, or My Computer's id.
@@ -212,6 +217,7 @@ impl Shows {
             Shows::Desktop => DESKTOP.to_string(),
             Shows::MyComputer => MY_COMPUTER.to_string(),
             Shows::RecycleBin => recycle::BIN_ID.to_string(),
+            Shows::Libraries => LIBRARIES.to_string(),
             Shows::Folder(p) => p.to_string_lossy().to_lowercase(),
         }
     }
@@ -222,6 +228,7 @@ impl Shows {
             Shows::Desktop => Place::Desktop,
             Shows::MyComputer => Place::MyComputer,
             Shows::RecycleBin => Place::RecycleBin,
+            Shows::Libraries => Place::Libraries,
             Shows::Folder(p) => Place::Folder(p.to_string_lossy().into_owned()),
         }
     }
@@ -231,6 +238,7 @@ impl Shows {
             Place::Desktop => Shows::Desktop,
             Place::MyComputer => Shows::MyComputer,
             Place::RecycleBin => Shows::RecycleBin,
+            Place::Libraries => Shows::Libraries,
             Place::Folder(p) => Shows::Folder(PathBuf::from(p)),
         }
     }
@@ -823,6 +831,7 @@ fn start_reader(id: usize, shows: Shows, era: Era, stop: Arc<AtomicBool>, hub: H
         bevel_winkit::com::init();
         let mut last: Option<(Vec<Seen>, usize, u64)> = None;
         let mut last_drives: Option<Vec<(String, String)>> = None;
+        let mut last_full = false;
         let mut last_bin: Option<Vec<(String, String, u64)>> = None;
         let mut known: HashMap<(PathBuf, u64), Item> = HashMap::new();
         let mut unreadable = Unreadable::new(by);
@@ -843,7 +852,7 @@ fn start_reader(id: usize, shows: Shows, era: Era, stop: Arc<AtomicBool>, hub: H
         let ms = || started.elapsed().as_millis() as u64;
         while !stop.load(Ordering::SeqCst) {
             let listed = match &shows {
-                Shows::MyComputer | Shows::RecycleBin => None,
+                Shows::MyComputer | Shows::RecycleBin | Shows::Libraries => None,
                 Shows::Desktop => read_desktop(era),
                 Shows::Folder(dir) => shell::list_folder(dir).map(|(s, h)| (s, h.count, h.total_size)),
             };
@@ -874,8 +883,8 @@ fn start_reader(id: usize, shows: Shows, era: Era, stop: Arc<AtomicBool>, hub: H
                     }
                     None => None,
                 },
-                Shows::MyComputer => {
-                    let s = read_my_computer(era, true);
+                Shows::MyComputer | Shows::Libraries => {
+                    let s = if shows == Shows::Libraries { seven_window::read_libraries() } else { read_my_computer(era, true) };
                     let names: Vec<(String, String)> = s.items.iter().map(|i| (i.id.clone(), i.name.clone())).collect();
                     if last_drives.as_ref() == Some(&names) {
                         None
@@ -912,11 +921,16 @@ fn start_reader(id: usize, shows: Shows, era: Era, stop: Arc<AtomicBool>, hub: H
                     Some((mut seen, hidden, total)) => {
                         seen.sort_by(|a, b| a.path.cmp(&b.path));
                         let now = (seen.clone(), hidden, total);
-                        if last.as_ref() == Some(&now) {
+                        // (Windows 7's Desktop folder shows the Recycle Bin full or empty)
+                        let full = shows == Shows::Desktop && SEVEN_STYLE.load(Ordering::SeqCst) && seven_window::bin_full();
+                        if last.as_ref() == Some(&now) && full == last_full {
                             None
                         } else {
+                            last_full = full;
                             // The Desktop: the look's own icons first, in its desktop's order.
-                            let mut items: Vec<Item> = if shows == Shows::Desktop {
+                            let mut items: Vec<Item> = if shows == Shows::Desktop && SEVEN_STYLE.load(Ordering::SeqCst) {
+                                seven_window::desktop_places(era, full)
+                            } else if shows == Shows::Desktop {
                                 bevel_core::desktop_icons::system_icons(era).iter().map(|&s| Item::system(s)).collect()
                             } else {
                                 Vec::new()
@@ -1621,6 +1635,7 @@ fn read_facts(shows: &Shows) -> Facts {
         Shows::MyComputer => (read_my_computer(Era::Win95, true).items.iter().filter(|i| matches!(i.picture, Picture::Art(Art::Drive(_)))).count(), true),
         Shows::Desktop => (read_desktop(Era::Win95).map_or(0, |(seen, ..)| seen.len() + 3), false),
         Shows::RecycleBin => (recycle::count().max(0) as usize, false),
+        Shows::Libraries => (4, false),
         Shows::Folder(p) => (shell::list_folder(p).map_or(0, |(seen, _)| seen.len()), false),
     };
     let locked = drive_letter_of(shows).filter(|&l| known_locked(l, true));
@@ -1635,6 +1650,7 @@ fn title_from(era: Era, shows: &Shows, facts: &Facts) -> (String, Small) {
         Shows::Desktop => ("Desktop".into(), Small::Desktop),
         Shows::MyComputer => ("My Computer".into(), Small::MyComputer),
         Shows::RecycleBin => ("Recycle Bin".into(), Small::RecycleBin),
+        Shows::Libraries => ("Libraries".into(), Small::Folder),
         Shows::Folder(p) => {
             let named = facts.names.get(&shows.key());
             if p.parent().is_none() {
@@ -1754,6 +1770,7 @@ fn place_known(h: &mut FolderHost, era: Era, title: &str) {
             Place::Folder(_) => title_from(era, &Shows::of_place(p), &h.facts).0.trim().to_string(),
             Place::MyComputer => "My Computer".into(),
             Place::RecycleBin => "Recycle Bin".into(),
+            Place::Libraries => "Libraries".into(),
             Place::Desktop => "Desktop".into(),
         })
         .collect();
@@ -1821,7 +1838,7 @@ fn guard_of(era: Era, shows: &Shows) -> Option<Guard> {
 fn web_place(era: Era, shows: &Shows, facts: &Facts) -> (WebKind, Option<bevel_core::fb::Icon>, Option<Space>) {
     let (kind, picture, space) = match shows {
         Shows::MyComputer => (WebKind::MyComputer, Art::MyComputer, None),
-        Shows::Desktop => (WebKind::Folder, Art::Folder, None),
+        Shows::Desktop | Shows::Libraries => (WebKind::Folder, Art::Folder, None),
         // The Recycle Bin's picture empty or full, as the desktop's icon (the count asked of the
         // shell on the facts' thread).
         Shows::RecycleBin => (WebKind::RecycleBin, if facts.items > 0 { Art::RecycleFull } else { Art::RecycleEmpty }, None),
@@ -2238,8 +2255,8 @@ fn apply_tasks(h: &mut FolderHost, era: Era) {
     let place = h.shows.place();
     h.form.tasks.parent = place.parent(era).map(|p| match &p {
         Place::MyComputer => ("My Computer".to_string(), Parent::MyComputer),
-        // (No place's parent is the Recycle Bin.)
-        Place::Desktop | Place::RecycleBin => ("Desktop".to_string(), Parent::Desktop),
+        // (No place's parent is the Recycle Bin, nor Libraries.)
+        Place::Desktop | Place::RecycleBin | Place::Libraries => ("Desktop".to_string(), Parent::Desktop),
         Place::Folder(_) => {
             let (name, small) = title_from(era, &Shows::of_place(&p), &h.facts);
             let kind = match small {
@@ -2612,12 +2629,22 @@ const XP_HELP: &str = "https://support.microsoft.com/windows";
 /// The program's windows are XP's (the look last read: one look for every window of the program).
 /// The readers ask it for My Computer's items (XP's own: `read_my_computer`).
 static XP_STYLE: AtomicBool = AtomicBool::new(false);
+/// The program's windows are Windows 7's (the look last read): the Desktop's reader asks it for the
+/// desktop's own icons (`seven_window::desktop_places`), and Libraries is shown only then.
+static SEVEN_STYLE: AtomicBool = AtomicBool::new(false);
+
+/// `shows` as this style can show it: Libraries is Windows 7's alone (a window's Back can still name
+/// it after the look changed); elsewhere My Computer stands in.
+fn in_this_style(shows: Shows) -> Shows {
+    if shows == Shows::Libraries && !SEVEN_STYLE.load(Ordering::SeqCst) { Shows::MyComputer } else { shows }
+}
 
 /// Windows XP's folder window: the 2000 look's window under XP's bar style, whatever look is set
 /// (XP folder windows). The look's era to use, and whether it is XP's.
 fn xp_look(era: Era, look: &kit::Look) -> (Era, bool) {
     let xp = look.theme.bar_style == bevel_core::theme::BarStyle::Xp;
     XP_STYLE.store(xp, Ordering::SeqCst);
+    SEVEN_STYLE.store(look.theme.bar_style == bevel_core::theme::BarStyle::Seven, Ordering::SeqCst);
     // XP's Tiles: the person's own pictures read at 48, and at a whole size above 1 drawn upscaled
     // also Windows' largest picture averaged to the box (read with the other pictures, off the
     // windows' threads).
@@ -2627,8 +2654,40 @@ fn xp_look(era: Era, look: &kit::Look) -> (Era, bool) {
     (if xp { Era::Win2000 } else { era }, xp)
 }
 
+/// The 7 window's size (1x pixels) as remembered, never smaller than Windows 7 let it be nor larger
+/// than the screen it opens on (`room`): one saved on a larger screen still shows whole.
+fn seven_size((w, h): (i32, i32), (rw, rh): (i32, i32)) -> (i32, i32) {
+    let (mw, mh) = bevel_core::folder::seven::MIN;
+    (w.clamp(mw, rw.max(mw)), h.clamp(mh, rh.max(mh)))
+}
+
+/// The room (1x pixels) of the screen nearest to where `w` was.
+fn room_at(w: &Window, scale: bevel_core::scale::Scale) -> (i32, i32) {
+    let was = RECT { left: w.x, top: w.y, right: w.x + w.w, bottom: w.y + w.h };
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: a valid rectangle and out-pointer.
+    unsafe { GetMonitorInfoW(MonitorFromRect(&was, MONITOR_DEFAULTTONEAREST), &mut info) };
+    (scale.old_fit(rect_w(&info.rcWork)), scale.old_fit(rect_h(&info.rcWork)))
+}
+
+/// Where the window `hwnd` lies when it is neither maximized nor minimized.
+fn normal_corner(hwnd: HWND) -> Option<(i32, i32)> {
+    let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    // SAFETY: one of our own windows; a valid out-pointer.
+    (unsafe { GetWindowPlacement(hwnd, &mut placement) } != 0).then_some((placement.rcNormalPosition.left, placement.rcNormalPosition.top))
+}
+
+/// `at` as it comes onto a screen (`shown`), moved `step` right and down for each open window
+/// (`taken`) already there; where the screen's edge leaves no room for that, left and up.
+fn free_corner(at: (i32, i32), taken: &[(i32, i32)], step: i32, shown: impl Fn((i32, i32)) -> (i32, i32)) -> (i32, i32) {
+    let first = shown(at);
+    let n = taken.len() as i32;
+    (0..=n).chain((1..=n).map(|k| -k)).map(|k| shown((first.0 + k * step, first.1 + k * step))).find(|p| !taken.contains(p)).unwrap_or(first)
+}
+
 /// Makes the window of `shows` with what is known of its place.
 fn create_window(shows: Shows, exploring: bool, facts: Facts) -> Option<HWND> {
+    let shows = in_this_style(shows);
     if windows_bin_instead(&shows) {
         return None;
     }
@@ -2642,9 +2701,12 @@ fn create_window(shows: Shows, exploring: bool, facts: Facts) -> Option<HWND> {
     let remembered = if seven { None } else {
         SAVED.with(|s| if exploring { s.borrow().explorer.clone() } else { s.borrow().windows.get(&key).cloned() })
     };
+    // Windows 7's window: the last one closed, whichever folder it showed (`Saved::seven_window`).
+    let seven_last = if seven { SAVED.with(|s| s.borrow().seven_window.clone()) } else { None };
     let work = work_area(None);
     let (ww, wh) = (scale.old_fit(rect_w(&work)).max(1), scale.old_fit(rect_h(&work)).max(1));
     let size = match &remembered {
+        _ if seven && let Some(w) = &seven_last => seven_size((scale.old_fit(w.w), scale.old_fit(w.h)), room_at(w, scale)),
         _ if seven => (ww.clamp(400, 800), wh.clamp(220, 600)),
         Some(w) => (scale.old_fit(w.w).max(120), scale.old_fit(w.h).max(60)),
         None if exploring => status::explorer_size(era, (ww, wh)),
@@ -2715,9 +2777,13 @@ fn create_window(shows: Shows, exploring: bool, facts: Facts) -> Option<HWND> {
         save();
     }
     host.form.list_fixed = era == Era::Win95 && state.mode == bevel_core::desktop_icons::ViewMode::List;
-    let place = |w: i32, h: i32| match &remembered {
-        Some(r) => on_screen((r.x, r.y), w, h),
-        None => {
+    // (a second window beside one still open where this one would lie goes a little further, as
+    // Windows 7's did: the Reference PC, 24 right and down)
+    let taken: Vec<(i32, i32)> = if seven_last.is_some() { WINDOWS.with(|w| w.borrow().iter().filter_map(|&(_, h, _)| normal_corner(h)).collect()) } else { Vec::new() };
+    let place = |w: i32, h: i32| match (&remembered, &seven_last) {
+        (_, Some(r)) => free_corner((r.x, r.y), &taken, scale.at(24), |at| on_screen(at, w, h)),
+        (Some(r), None) => on_screen((r.x, r.y), w, h),
+        (None, None) => {
             let at = LAST_CASCADE.with(|c| {
                 let next = status::next_cascade(c.get(), wh);
                 c.set(Some(next));
@@ -2739,7 +2805,7 @@ fn create_window(shows: Shows, exploring: bool, facts: Facts) -> Option<HWND> {
     if seven {
         kit::scope::<FolderHost, _>(hwnd, || seven_window::refresh(hwnd));
     }
-    if remembered.as_ref().is_some_and(|r| r.maximized) {
+    if remembered.as_ref().or(seven_last.as_ref()).is_some_and(|r| r.maximized) {
         // SAFETY: our own window.
         unsafe { ShowWindow(hwnd, SW_MAXIMIZE) };
     }
@@ -2817,7 +2883,7 @@ fn navigate(hwnd: HWND, to: Option<Shows>, go: Go) {
                 p
             }
         };
-        let shows = Shows::of_place(&place);
+        let shows = in_this_style(Shows::of_place(&place));
         if shows == Shows::RecycleBin && !bin_ours() {
             (h.history, h.came) = before;
             to_windows_bin = true;
@@ -2976,6 +3042,7 @@ fn tree_chain(era: Era, shows: &Shows, from_documents: bool, facts: &Facts) -> V
         Shows::Desktop => return vec![DESKTOP.to_string()],
         Shows::MyComputer => return vec![MY_COMPUTER.to_string()],
         Shows::RecycleBin => return vec![recycle::BIN_ID.to_string()],
+        Shows::Libraries => return Vec::new(),
         Shows::Folder(p) => p.clone(),
     };
     let lower = |p: &Path| p.to_string_lossy().to_lowercase();
@@ -3148,6 +3215,7 @@ fn read_tree_rows(hwnd: HWND, era: Era, ids: Vec<String>, by: OpenedBy) {
         for id in ids {
             let rows = match by {
                 OpenedBy::Navigation(_) => seven_window::pane_rows(era, &id),
+                OpenedBy::Breadcrumb if id == LIBRARIES => Some(seven_window::library_rows()),
                 _ => tree_rows(era, &id),
             };
             // A drive whose rows were read is not locked (any more): its menu loses Unlock
@@ -3507,7 +3575,7 @@ fn folder_drop(hwnd: HWND, phase: bevel_winkit::dragdrop::Phase, over: &bevel_wi
             let here = match &h.shows {
                 Shows::Folder(p) => Dest::Folder(p.clone()),
                 Shows::Desktop => shell::desktop_folder().map_or(Dest::Refuse, Dest::Folder),
-                Shows::MyComputer => Dest::Refuse,
+                Shows::MyComputer | Shows::Libraries => Dest::Refuse,
                 // Files dropped on the Recycle Bin's window go into the Recycle Bin (the existing
                 // way: Windows' file machinery with Undo), whatever item they are over.
                 Shows::RecycleBin => Dest::RecycleBin,
@@ -4482,10 +4550,7 @@ impl Hosted for FolderHost {
         bevel_winkit::dragdrop::revoke(hwnd);
         tab_tip::owner_closing(hwnd);
         stop_reader(&self.stop);
-        if self.form.is_seven() {
-            // Do not overwrite an older look's saved views, window placement or tree.
-            return;
-        }
+        let seven = self.form.is_seven();
         let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         // SAFETY: our own window; a valid out-pointer.
         let (ok, maximized) = unsafe { (GetWindowPlacement(hwnd, &mut placement) != 0, IsZoomed(hwnd) != 0) };
@@ -4501,6 +4566,15 @@ impl Hosted for FolderHost {
                 arrange: self.form.view.arrangement(),
                 auto_arrange: self.form.view.auto_arrange(),
             };
+            if seven {
+                // Its one place for every folder; an older look's saved views, windows and tree
+                // stay as they are.
+                let before = saved_text();
+                let window = Window { arrange: Default::default(), auto_arrange: false, ..window };
+                SAVED.with(|s| s.borrow_mut().seven_window = Some(window));
+                save_if_changed(&before);
+                return;
+            }
             remember_view(self);
             let key = self.shows.key();
             let (exploring, tree) = (self.form.exploring, self.form.tree_shown);
@@ -4573,6 +4647,12 @@ impl Hosted for FolderHost {
                         // button's picture and the address follow at once.
                         show_what_is_known(h, era);
                         icon = Some(h.form.icon.clone());
+                        // The desktop's own icons have Windows 7's names there: read again.
+                        if h.shows == Shows::Desktop {
+                            stop_reader(&h.stop);
+                            h.stop = Arc::new(AtomicBool::new(false));
+                            start_reader(h.id, h.shows.clone(), era, h.stop.clone(), HUB.with(Cell::get), StartedBy::LookChange);
+                        }
                     }
                     if h.form.era != era {
                         relook(h, era);
@@ -4631,6 +4711,13 @@ impl Hosted for FolderHost {
                 }
                 kit::retheme_with::<FolderHost>(look.clone(), |w, h, now| on_screen((now.left, now.top), w, h));
                 seven_window::refresh(hwnd);
+                // Libraries is Windows 7's alone: under another style the window goes to My Computer.
+                if kit::with::<FolderHost, _>(|h| in_this_style(h.shows.clone()) != h.shows).unwrap_or(false) {
+                    // (in this window in the 95 look too, which else opens another: as a new tab's)
+                    let was = IN_NEW_TAB.replace(true);
+                    navigate(hwnd, Some(Shows::MyComputer), Go::New);
+                    IN_NEW_TAB.set(was);
+                }
             });
         }
         if dropped_record {
@@ -4683,8 +4770,8 @@ fn folder() -> Option<PathBuf> {
     kit::with::<FolderHost, _>(|h| match &h.shows {
         Shows::Folder(p) => Some(p.clone()),
         Shows::Desktop => shell::desktop_folder(),
-        // The Recycle Bin is no folder anything is pasted or made in.
-        Shows::MyComputer | Shows::RecycleBin => None,
+        // The Recycle Bin is no folder anything is pasted or made in, nor is Libraries.
+        Shows::MyComputer | Shows::RecycleBin | Shows::Libraries => None,
     })
     .flatten()
 }
@@ -4851,7 +4938,7 @@ fn open_target_from(t: Target, here: Option<(usize, usize)>, asked: (bevel_core:
 /// Where the confirm questions go: the program's look, above the folder window.
 fn confirm_place(hwnd: HWND) -> Option<ConfirmPlace> {
     let (era, look) = the_look()?;
-    Some(ConfirmPlace::plain(look, era, Kind::Owned { owner: hwnd }, work_area(Some(hwnd))))
+    Some(seven_window::in_frame(ConfirmPlace::plain(look, era, Kind::Owned { owner: hwnd }, work_area(Some(hwnd)))))
 }
 
 /// Every Properties of the folder windows and their tree comes here (the one way in:
@@ -4943,6 +5030,8 @@ fn run(hwnd: HWND, command: Command, by_keyboard: bool) {
             });
             save_if_changed(&before);
         }
+        // (Libraries has no Properties of its own here: nothing of My Computer's instead.)
+        Command::FolderProperties if kit::with::<FolderHost, _>(|h| h.shows == Shows::Libraries).unwrap_or(false) => {}
         Command::FolderProperties => {
             let target = match &dir {
                 Some(p) => Target { id: p.to_string_lossy().into_owned(), name: String::new(), kind: ItemKind::Folder },
@@ -5538,7 +5627,7 @@ fn kept_in(form: &FolderWindow, shows: &Shows, when: Relaid) -> Kept {
 fn record_dir(shows: &Shows) -> Option<String> {
     match shows {
         Shows::Folder(p) => Some(p.to_string_lossy().into_owned()),
-        Shows::MyComputer | Shows::Desktop | Shows::RecycleBin => None,
+        Shows::MyComputer | Shows::Desktop | Shows::RecycleBin | Shows::Libraries => None,
     }
 }
 
@@ -5719,7 +5808,8 @@ fn refresh_places(h: &mut FolderHost) -> bool {
 
 /// Remembers how a window's folder is shown (95's and 98's Explorer: its own view).
 fn remember_view(h: &FolderHost) {
-    if h.form.is_seven() { return; }
+    // (Libraries is Windows 7's alone; left as the look changes it is no folder of another look's)
+    if h.form.is_seven() || h.shows == Shows::Libraries { return; }
     let era = h.form.era;
     let state = h.form.view_state();
     let key = h.shows.key();
@@ -5977,7 +6067,7 @@ fn go_typed(hwnd: HWND) {
     let shown = kit::with::<FolderHost, _>(|h| match &h.shows {
         Shows::Folder(p) => Some(p.clone()),
         Shows::Desktop => bevel_winkit::shell::desktop_folder(),
-        Shows::MyComputer | Shows::RecycleBin => None,
+        Shows::MyComputer | Shows::RecycleBin | Shows::Libraries => None,
     })
     .flatten();
     // A folder however it is written (a path, a name in the folder shown, "Downloads",
@@ -5985,6 +6075,8 @@ fn go_typed(hwnd: HWND) {
     // path, anything else as typed (a program on the PATH, an address).
     let typed = typed::resolve(&text, &drives, shown.as_deref().map(|p| p.to_str().unwrap_or_default()), &ThisPc);
     let (shows, open_target) = match typed {
+        // (Windows 7's Libraries by its name, where no folder shown has one)
+        Typed::Open(_) if SEVEN_STYLE.load(Ordering::SeqCst) && text.trim().eq_ignore_ascii_case("libraries") => (Some(Shows::Libraries), None),
         Typed::Place(p) => (Some(Shows::of_place(&p)), None),
         Typed::Open(target) => (None, Some(target)),
         Typed::Nothing => (None, None),
@@ -6940,7 +7032,7 @@ fn is_test_folder(shows: &Shows) -> bool {
     match shows {
         Shows::Folder(p) => p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Bevel95 test")),
         // The Recycle Bin is never a test folder: a test command there acts on nothing but menus.
-        Shows::MyComputer | Shows::Desktop | Shows::RecycleBin => false,
+        Shows::MyComputer | Shows::Desktop | Shows::RecycleBin | Shows::Libraries => false,
     }
 }
 
@@ -7622,6 +7714,66 @@ mod tests {
         assert_eq!(task_command(Task::Go(Other::Parent)), Some(Command::Up));
         for t in [Task::Move, Task::Copy, Task::Email, Task::Print, Task::Share, Task::Go(Other::MyComputer)] {
             assert_eq!(task_command(t), None, "{t:?}: its own documented way (xp_links)");
+        }
+    }
+
+    /// GitHub issue 113, 2: the 7 window opens as large as the last one closed, but never larger than
+    /// its screen nor smaller than Windows 7 let it be; and a second window beside an open one goes
+    /// a step further, however many there are.
+    #[test]
+    fn the_seven_window_opens_where_the_last_was() {
+        use super::*;
+        let min = bevel_core::folder::seven::MIN;
+        assert_eq!(seven_size((900, 640), (1280, 680)), (900, 640));
+        assert_eq!(seven_size((2400, 1300), (1280, 680)), (1280, 680), "from a larger screen");
+        assert_eq!(seven_size((1, 1), (1280, 680)), min);
+        assert_eq!(seven_size((900, 640), (100, 100)), min, "no screen at all");
+        let at = (62, 24);
+        let free = |taken: &[(i32, i32)]| free_corner(at, taken, 24, |p| p);
+        assert_eq!(free(&[]), at);
+        assert_eq!(free(&[(5, 5)]), at);
+        assert_eq!(free(&[at]), (86, 48));
+        assert_eq!(free(&[(86, 48), at]), (110, 72));
+        // At the lower right edge the next goes left and up, never exactly over the first (review, 5).
+        let edge = |p: (i32, i32)| (p.0.clamp(0, 62), p.1.clamp(0, 24));
+        assert_eq!(free_corner((500, 500), &[at], 24, edge), (38, 0));
+        // One that lay on a screen now gone comes onto one there is.
+        let (x, y) = on_screen((-30_000, 90_000), 400, 300);
+        let work = work_area(None);
+        let all = |r: &RECT| x >= r.left && y >= r.top && x + 400 <= r.right.max(r.left + 400) && y + 300 <= r.bottom.max(r.top + 300);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let r = RECT { left: x, top: y, right: x + 400, bottom: y + 300 };
+        // SAFETY: a valid rectangle and out-pointer.
+        unsafe { GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut info) };
+        assert!(all(&info.rcWork) || all(&work));
+    }
+
+    /// GitHub issue 113, 5 and 6: Libraries' items are places (they open, and are never deleted, renamed,
+    /// cut, copied or dragged away: each names a folder of the person's own), Windows 7's alone.
+    #[test]
+    fn libraries_are_places_and_never_files() {
+        use super::*;
+        use bevel_winkit::dragdrop::Dest;
+        let item = bevel_core::folder::seven::places::library_item("Music", r"D:\Home\Music".into());
+        assert_eq!(ItemKind::of(&item), ItemKind::Place);
+        let t = Target { id: item.id.clone(), name: item.name.clone(), kind: ItemKind::of(&item) };
+        assert!(!t.is_file());
+        use bevel_core::desktop::{DesktopCommand, item_entries};
+        let offered = item_entries(&[ItemKind::Place]);
+        for c in [DesktopCommand::Delete, DesktopCommand::Rename, DesktopCommand::Cut, DesktopCommand::Copy] {
+            assert!(!offered.contains(&Some(c)), "{c:?}");
+        }
+        assert!(matches!(dest_of_item(&item), Dest::Refuse), "nothing is dropped through it");
+        assert_eq!(Shows::of_place(&Shows::Libraries.place()), Shows::Libraries);
+        SEVEN_STYLE.store(false, Ordering::SeqCst);
+        assert_eq!(in_this_style(Shows::Libraries), Shows::MyComputer);
+        SEVEN_STYLE.store(true, Ordering::SeqCst);
+        assert_eq!(in_this_style(Shows::Libraries), Shows::Libraries);
+        SEVEN_STYLE.store(false, Ordering::SeqCst);
+        // Computer and the Recycle Bin keep their kinds, whatever they are called.
+        use bevel_core::desktop_icons::System;
+        for s in [System::MyComputer, System::MyDocuments, System::RecycleBin] {
+            assert_eq!(ItemKind::of(&bevel_core::folder::seven::places::desktop_item(s, true)), ItemKind::System(s));
         }
     }
 

@@ -75,14 +75,16 @@ impl FolderWindow {
             c.x -= list.x;
             c.y -= list.y;
             let r = Desktop::large_selection(c);
-            let chosen = self.view.is_selected(i);
+            let chosen = self.view.is_selected(i) || self.view.drop_hover == Some(i);
             if chosen || s.hot_item == Some(i) {
                 highlight(&mut tmp, r, self.active, chosen);
             }
             let mut icon = self.view.icon_rect(i);
             icon.x -= list.x;
             icon.y -= list.y;
-            if let Some(pic) = ready.get(&i) {
+            if let Some(index) = places::of(item) {
+                crate::kit_letters::stock_picture(&mut tmp, icon, index, places::stock);
+            } else if let Some(pic) = ready.get(&i) {
                 pictures::draw(&mut tmp, icon, pic);
             } else {
                 crate::kit_letters::stock_picture(&mut tmp, icon, pictures::large(item).unwrap_or(2), stock);

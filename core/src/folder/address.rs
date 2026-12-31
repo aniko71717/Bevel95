@@ -20,6 +20,7 @@ pub fn wording(era: Era, place: &Place, name: &str) -> String {
         Place::Desktop => "Desktop".into(),
         Place::MyComputer => "My Computer".into(),
         Place::RecycleBin => "Recycle Bin".into(),
+        Place::Libraries => "Libraries".into(),
         Place::Folder(_) if era == Era::Win2000 && !name.trim().is_empty() => name.trim().to_string(),
         Place::Folder(p) => p.clone(),
     }

@@ -138,6 +138,7 @@ pub fn open(owner: HWND) -> bool {
     }
     if aero.is_some() {
         crate::glass::leave_out(hwnd);
+        crate::glass::keep_flyout_fresh(hwnd, rect, factor);
     }
     let meter = audio::Meter::open();
     let shown = State { level: volume.level(), muted: volume.muted(), peak: meter.as_ref().map_or(0.0, audio::Meter::peak), ..State::default() };
@@ -221,10 +222,11 @@ pub fn close(give_back_focus: bool) -> bool {
     true
 }
 
-/// The bar was painted: the glass asked for when the flyout opened is taken once it is read (the
-/// glass's thread repaints the bar then; the bar's thread never waits for it).
+/// The bar was painted: the glass asked for when the flyout opened, or made again since because the
+/// screen behind changed, is taken once it is read (the glass's thread repaints the bar then; the
+/// bar's thread never waits for it).
 pub fn follow() {
-    let Some((hwnd, rect, f)) = with_open(|o| o.aero.as_ref().is_some_and(|a| !a.read).then_some((o.hwnd, o.rect, o.factor))).flatten() else {
+    let Some((hwnd, rect, f)) = with_open(|o| o.aero.as_ref().is_some_and(|a| !a.read || crate::glass::flyout_waits(o.rect, o.factor)).then_some((o.hwnd, o.rect, o.factor))).flatten() else {
         return;
     };
     let glass = with_app(|app| (app.monitor, app.seven_color, app.seven_transparency))

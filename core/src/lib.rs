@@ -26,6 +26,7 @@ pub mod config;
 pub mod copy_check;
 pub mod datetime;
 pub mod delete_confirm;
+pub mod delete_seven;
 pub mod desktop;
 pub mod edit;
 pub mod elevate;
