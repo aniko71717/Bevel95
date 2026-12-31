@@ -2284,10 +2284,15 @@ fn run_desktop_command_now(code: usize, by_keyboard: bool, ticket: u32) {
     let command = DesktopCommand::from_code(code);
     let targets = desktop::targets_of(ticket);
     if let Some(c) = command
-        && matches!(c, Open | Explore | Cut | Copy | CreateShortcut | Delete | Rename | ItemProperties | EmptyRecycleBin)
+        && matches!(c, Open | Explore | Cut | Copy | CreateShortcut | Delete | DeleteForGood | Rename | ItemProperties | EmptyRecycleBin)
     {
         let kinds: Vec<_> = targets.iter().map(|t| t.kind).collect();
-        let offered = bevel_core::desktop::desktop_item_entries(&kinds).contains(&Some(c));
+        let offered = bevel_core::desktop::desktop_item_entries(&kinds).contains(&Some(c.offered_as()));
+        // For good only where Shift was seen (`desktop::note_for_good`), whatever a message says.
+        if c == DeleteForGood && !desktop::take_for_good(ticket) {
+            log("desktop: a deletion for good without Shift+Delete behind it was refused");
+            return;
+        }
         // Alt+Enter with nothing selected: the desktop's own Properties.
         if c == ItemProperties && targets.is_empty() {
             properties_window::open_settings_on(Page::Desktop);
@@ -2336,10 +2341,10 @@ fn run_desktop_command_now(code: usize, by_keyboard: bool, ticket: u32) {
         }
         // Bevel95's own icons are only taken off the desktop (GitHub issue 18; `desktop_item_entries`
         // offers Delete for them alone or for files alone).
-        Some(Delete) if targets.iter().all(|t| matches!(t.kind, bevel_core::desktop::ItemKind::System(_))) => {
+        Some(Delete | DeleteForGood) if targets.iter().all(|t| matches!(t.kind, bevel_core::desktop::ItemKind::System(_))) => {
             desktop::ask_take_off(&targets, by_keyboard);
         }
-        Some(Delete) => crate::confirm_window::ask_delete(targets, by_keyboard),
+        Some(c @ (Delete | DeleteForGood)) => crate::confirm_window::ask_delete(targets, by_keyboard, c == DeleteForGood),
         Some(EmptyRecycleBin) => crate::confirm_window::ask_empty(by_keyboard),
         Some(Rename) => {
             if let Some(t) = targets.into_iter().next() {

@@ -1013,6 +1013,27 @@ pub fn is_test_ticket(ticket: u32) -> bool {
     ticket != 0 && TARGETS.lock().ok().is_some_and(|all| all.iter().any(|(t, _, test)| *t == ticket && *test))
 }
 
+/// The tickets whose Delete was pressed or chosen with Shift held: noted here where Shift was seen,
+/// never carried by the message alone, so that no other program's message, stray or not, asks for a
+/// deletion for good.
+static FOR_GOOD: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Notes that `ticket`'s Delete is for good: Shift was held as it was pressed or chosen.
+pub fn note_for_good(ticket: u32) {
+    if ticket != 0
+        && let Ok(mut all) = FOR_GOOD.lock()
+    {
+        all.push(ticket);
+        let extra = all.len().saturating_sub(TICKETS_KEPT);
+        all.drain(..extra);
+    }
+}
+
+/// Whether `ticket`'s Delete is for good (`note_for_good`), once: the note is used up.
+pub fn take_for_good(ticket: u32) -> bool {
+    FOR_GOOD.lock().ok().is_some_and(|mut all| all.iter().position(|&t| t == ticket).map(|k| all.remove(k)).is_some())
+}
+
 /// The bar's command message's lParam: the ticket of its targets and whether a key asked.
 pub fn command_param(ticket: u32, by_keyboard: bool) -> LPARAM {
     ((ticket as LPARAM) << 1) | LPARAM::from(by_keyboard)
@@ -2406,6 +2427,10 @@ fn bar() -> HWND {
 fn post_command(command: DesktopCommand) {
     let targets = STATE.with(|c| c.borrow().as_ref().map(|st| selection_targets(&st.view))).unwrap_or_default();
     let ticket = remember_targets(targets);
+    // (`desktop::shortcut` makes it so only for Shift+Delete)
+    if command == DesktopCommand::DeleteForGood {
+        note_for_good(ticket);
+    }
     // SAFETY: a message to the bar (a stale handle just fails).
     unsafe { PostMessageW(bar(), crate::bar::wm_desktop_command(), command.code(), command_param(ticket, true)) };
 }
@@ -3406,6 +3431,25 @@ mod tests {
         assert_eq!(items_wait(Some(u32::MAX - 99), 100, 500), 310, "across the tick count's wrap");
     }
 
+    /// Shift+Delete on the desktop: only a ticket noted where Shift was seen is for good, and only once;
+    /// a message that merely says so is not. Read in the sources too: the bar asks for the note, and
+    /// nothing else notes one.
+    #[test]
+    fn only_a_noted_ticket_deletes_for_good() {
+        use super::{note_for_good, take_for_good};
+        let (a, b) = (remember_targets(Vec::new()), remember_targets(Vec::new()));
+        note_for_good(a);
+        note_for_good(0);
+        assert!(!take_for_good(b) && !take_for_good(0));
+        assert!(take_for_good(a) && !take_for_good(a), "used up");
+        let code = |s: &'static str| s.split("mod tests {").next().unwrap();
+        let (desktop, bar, popup) = (code(include_str!("desktop.rs")), code(include_str!("bar.rs")), code(include_str!("popup.rs")));
+        assert!(bar.contains("c == DeleteForGood && !desktop::take_for_good(ticket)"));
+        let notes = |s: &str| s.matches("note_for_good(ticket);").count();
+        assert_eq!((notes(desktop), notes(bar), notes(popup)), (1, 0, 1));
+        assert!(popup.contains("command.with_shift(bevel_winkit::for_good::shift_at_choice())"));
+    }
+
     /// A live test's command acts on test items only (the third safety review of 2026-11-18, C4):
     /// no Empty Recycle Bin, Arrange Icons, New or switching the desktop off; the icon commands
     /// only on a test icon.
@@ -3419,7 +3463,7 @@ mod tests {
         for c in [D::Paste, D::PasteShortcut, D::Undo] {
             assert!(test_command_allowed(c, false) && test_command_allowed(c, true), "{c:?}: on test items only, by the bar");
         }
-        for c in [D::EmptyRecycleBin, D::AutoArrange, D::LineUp, D::NewFolder, D::NewTextDocument, D::SwitchToWindowsDesktop] {
+        for c in [D::DeleteForGood, D::EmptyRecycleBin, D::AutoArrange, D::LineUp, D::NewFolder, D::NewTextDocument, D::SwitchToWindowsDesktop] {
             assert!(!test_command_allowed(c, false) && !test_command_allowed(c, true), "{c:?}");
         }
     }

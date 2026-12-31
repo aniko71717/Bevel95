@@ -4,7 +4,8 @@
 //! Restore), never by a plain file call that removes or overwrites anything:
 //! - Delete: to the Recycle Bin (FOF_ALLOWUNDO), after the look's own question (`confirm`), so
 //!   without Windows' second one; FOF_WANTNUKEWARNING makes Windows ask again if a file cannot go
-//!   to the Recycle Bin and would be deleted for good.
+//!   to the Recycle Bin and would be deleted for good. Shift+Delete, which deletes for good, is
+//!   `for_good`'s.
 //! - Rename: FO_RENAME. Paste: FO_COPY or FO_MOVE into the folder shown (the owner's Desktop
 //!   folder for the desktop).
 //! - Cut and Copy: the files onto the clipboard as Explorer puts them there (CF_HDROP and
@@ -227,7 +228,7 @@ impl EncodeWide for std::ffi::OsStr {
 
 /// Windows' file machinery: `func` on `from` (to `to`), with `flags`. Ok(true) when it was done,
 /// Ok(false) when the owner (or Windows' own question) stopped it.
-fn file_operation(func: u32, from: &[&Path], to: Option<&Path>, flags: u32) -> Result<bool, i32> {
+pub(crate) fn file_operation(func: u32, from: &[&Path], to: Option<&Path>, flags: u32) -> Result<bool, i32> {
     file_operation_to(func, from, to.map(|t| vec![t]), flags)
 }
 

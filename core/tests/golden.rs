@@ -1295,6 +1295,8 @@ enum ItemScene {
     Rename,
     Cut,
     Confirm,
+    /// Before a deletion for good (Shift+Delete): one file, one folder, two items.
+    ForGood(u8),
     ExtensionWarning,
     /// The bar's question after a size between whole numbers was chosen in its Size menu.
     KeepSize,
@@ -1349,9 +1351,9 @@ fn desktop_item_scene(theme: &Theme, era: Era, fonts: &Fonts, scene: ItemScene) 
             d.rename_asking(true);
         }
         ItemScene::KeepSize => d.select_only(None),
-        ItemScene::Menu | ItemScene::Confirm => {}
+        ItemScene::Menu | ItemScene::Confirm | ItemScene::ForGood(_) => {}
     }
-    if matches!(scene, ItemScene::Confirm | ItemScene::ExtensionWarning | ItemScene::KeepSize) {
+    if matches!(scene, ItemScene::Confirm | ItemScene::ForGood(_) | ItemScene::ExtensionWarning | ItemScene::KeepSize) {
         d.active = false;
     }
     d.paint(&mut screen, theme, fonts, area);
@@ -1364,9 +1366,15 @@ fn desktop_item_scene(theme: &Theme, era: Era, fonts: &Fonts, scene: ItemScene) 
             let (x, y) = place_popup(r.x + 16, r.y + 16, fb.width, fb.height, Rect::new(0, 0, WIDTH, SCREEN_H));
             screen.blit(&fb, x, y);
         }
-        ItemScene::Confirm | ItemScene::KeepSize => {
+        ItemScene::Confirm | ItemScene::ForGood(_) | ItemScene::KeepSize => {
             let question =
-                if matches!(scene, ItemScene::KeepSize) { Question::KeepSize } else { Question::File("letter.txt".into()) };
+                match scene {
+                    ItemScene::KeepSize => Question::KeepSize,
+                    ItemScene::ForGood(0) => Question::FileForGood("letter.txt".into()),
+                    ItemScene::ForGood(1) => Question::FolderForGood("Projects".into()),
+                    ItemScene::ForGood(_) => Question::SeveralForGood(2),
+                    _ => Question::File("letter.txt".into()),
+                };
             let mut w = ConfirmWindow::new(era, question, false);
             w.layout(fonts);
             let (ww, wh) = w.size();
@@ -2646,6 +2654,13 @@ fn classic_scenes(w95: &Theme, w98: &Theme, w2000: &Theme) -> Vec<Scene> {
             "The look's own Confirm File Delete window before a file goes to the Recycle Bin, Yes focused",
             desktop_item_scene(theme, era, &fonts, ItemScene::Confirm),
         );
+        for (k, name, caption) in [
+            (0, "desktop-shift-delete-file", "Shift+Delete on a file: the look's own question before it is deleted for good, Yes focused as each Windows had it"),
+            (1, "desktop-shift-delete-folder", "Shift+Delete on a folder: the look's own question before it is deleted for good"),
+            (2, "desktop-shift-delete-several", "Shift+Delete on two items: the look's own question before they are deleted for good"),
+        ] {
+            add(name, caption, desktop_item_scene(theme, era, &fonts, ItemScene::ForGood(k)));
+        }
         add(
             "keep-size-question",
             "After a size between whole numbers is chosen in the bar's Size menu: the look's question whether to keep it, Yes focused (words provisional)",
@@ -4064,6 +4079,14 @@ fn xp_scenes() -> Vec<Scene> {    use bevel_core::paint::PointerPart;
         ] {
             scenes.push(Scene { section, name: format!("win7-{window}-basic-{label}"), caption, image: framed_scene(window, q, true, false) });
         }
+        for (window, seven, vista) in [
+            ("shift-delete-file", "Windows 7's Delete File question for good (Shift+Delete): the red cross, Yes focused as there", "Windows Vista's Delete File question for good (Shift+Delete; its Reference PC, 2026-12-31): Windows 7's window in Vista's frame"),
+            ("shift-delete-folder", "Windows 7's Delete Folder question for good (Shift+Delete)", "Windows Vista's Delete Folder question for good (Shift+Delete)"),
+            ("shift-delete-several", "Windows 7's Delete Multiple Items question for good (Shift+Delete)", "Windows Vista's Delete Multiple Items question for good (Shift+Delete)"),
+        ] {
+            scenes.push(Scene { section, name: format!("win7-{window}-basic-{label}"), caption: seven, image: framed_scene(window, q, true, false) });
+            scenes.push(Scene { section, name: format!("vista-{window}-{label}"), caption: vista, image: framed_scene(window, q, true, true) });
+        }
         scenes.push(Scene {
             section,
             name: format!("vista-settings-theme-{label}"),
@@ -4356,7 +4379,7 @@ fn framed_scene(which: &str, quarters: i32, basic: bool, vista: bool) -> Framebu
             drawn(SevenFramed::new(w, glass()), quarters, &f, theme)
         }
         // Windows 7's own Delete questions (GitHub issue 113), made-up names.
-        "delete-file" | "delete-folder" | "delete-several" | "delete-for-good" => {
+        "delete-file" | "delete-folder" | "delete-several" | "delete-for-good" | "shift-delete-file" | "shift-delete-folder" | "shift-delete-several" => {
             use bevel_core::delete_confirm::{ConfirmWindow, Question};
             use bevel_core::delete_seven::Details;
             let when = "11/25/2026 3:03 PM";
@@ -4364,6 +4387,15 @@ fn framed_scene(which: &str, quarters: i32, basic: bool, vista: bool) -> Framebu
                 "delete-file" => (Question::File("Notes".into()), Details::new(r"C:\p\Notes.txt", "Notes", false, "Text Document", 3, when)),
                 "delete-folder" => (Question::Folder("Archive".into()), Details::new(r"C:\p\Archive", "Archive", true, "", 0, when)),
                 "delete-several" => (Question::Several(4), Details::default()),
+                // (the facts of each PC's own test file)
+                "shift-delete-file" => {
+                    let (size, when) = if vista { (4, "6/15/2007 10:03 AM") } else { (3, when) };
+                    (Question::FileForGood("Notes".into()), Details::new(r"C:\p\Notes.txt", "Notes", false, "Text Document", size, when))
+                }
+                "shift-delete-folder" => {
+                    (Question::FolderForGood("Archive".into()), Details::new(r"C:\p\Archive", "Archive", true, "", 0, if vista { "6/15/2007 10:03 AM" } else { when }))
+                }
+                "shift-delete-several" => (Question::SeveralForGood(4), Details::default()),
                 _ => (Question::EmptySeveral(4), Details::default()),
             };
             drawn(SevenFramed::new(ConfirmWindow::new(Era::Win2000, question, true).in_seven(details), glass()), quarters, &f, theme)

@@ -18,10 +18,19 @@ fn place() -> Option<Place> {
     with_app(|app| Place { look, era: app.era, kind: Kind::Tool, work: app.monitor, seven })
 }
 
-/// Delete on the selected icons: the look's question for one file, one folder or several items.
-pub fn ask_delete(targets: Vec<Target>, by_keyboard: bool) {
+/// Delete on the selected icons: the look's question for one file, one folder or several items;
+/// `shift`: for good (Shift+Delete).
+pub fn ask_delete(targets: Vec<Target>, by_keyboard: bool, shift: bool) {
     if let Some(place) = place() {
-        confirm::ask_delete(place, targets, by_keyboard);
+        confirm::ask_delete(place, targets, by_keyboard, shift);
+    }
+}
+
+/// Shift+Delete on one item, whose asker looks once more itself (`still`) and hears whether it is
+/// gone (`then`): the Start menu's.
+pub fn ask_for_good(target: Target, by_keyboard: bool, still: impl FnOnce() -> bool + Send + 'static, then: impl FnOnce(bool) + 'static) {
+    if let Some(place) = place() {
+        confirm::ask_for_good(place, vec![target], bevel_winkit::for_good::Way::ForGood, by_keyboard, still, then);
     }
 }
 

@@ -10,7 +10,8 @@
 //!   deleted or renamed (`inside`): never a link to a folder, never a folder merged from both, never
 //!   one Windows counts on (Startup), and never a folder while the menu hides programs it may hold.
 //! - Delete asks with the look's own window and goes to the Recycle Bin; Delete and Rename are steps
-//!   Undo takes back (`file_ops`). Nothing here asks for administrator rights: for an all-users item
+//!   Undo takes back (`file_ops`). With Shift held it asks the look's own question for deleting for
+//!   good and does that (`for_good`), only where Delete is offered at all. Nothing here asks for administrator rights: for an all-users item
 //!   Windows' own file machinery asks or refuses. Run as administrator is Windows' own prompt.
 //! - The log names no program, file or folder.
 
@@ -287,8 +288,9 @@ pub fn opens_something(command: Command) -> bool {
 }
 
 /// Carries out `command` on `item` (Expand, and Open on what a click opens, are the menu's own:
-/// `popup`). The Start menu is closed or vanished by now.
-pub fn run(command: Command, item: &Item) {
+/// `popup`). The Start menu is closed or vanished by now. `shift`: Shift was held as it was chosen
+/// (Delete is then for good).
+pub fn run(command: Command, item: &Item, shift: bool) {
     use Command::*;
     // The menu that offered it is asked once more: a command it did not hold is never carried out.
     if !start_item::entries(item.look, item.found.kind, &item.works).contains(&Some(command)) {
@@ -353,7 +355,7 @@ pub fn run(command: Command, item: &Item) {
             }
         }
         CreateShortcut => create_shortcut(item),
-        Delete => ask_delete(item),
+        Delete => ask_delete(item, shift),
         Rename => open_rename(item),
         Properties => match item.found.kind {
             Kind::Computer => file_ops::properties(&[system(System::MyComputer)]),
@@ -448,20 +450,26 @@ fn lists_changed(places: &[String]) {
     crate::remove_window::programs_changed();
 }
 
-/// Delete: the look's question, then the Recycle Bin, only while it is still the very item.
-fn ask_delete(item: &Item) {
+/// Delete: the look's question, then the Recycle Bin, only while it is still the very item; `shift`:
+/// for good, after the look's question for that.
+fn ask_delete(item: &Item, shift: bool) {
     let Some(mark) = item.mark.filter(|_| item.still_there()) else { return };
     let target = item.file_target();
+    let path = target.id.clone();
+    let after = move |gone: bool| {
+        if gone {
+            crate::often::deleted(&path);
+            lists_changed(&[]);
+        }
+    };
+    if shift {
+        let path = target.id.clone();
+        return crate::confirm_window::ask_for_good(target, item.by_keyboard, move || mark.still(&path), after);
+    }
     let name = item.found.name.clone();
     let question = if item.is_folder() { Question::Folder(name) } else { Question::File(name) };
     let yes = move || {
-        let path = target.id.clone();
-        file_ops::delete_checked(target, move |p| mark.still(p), move |gone| {
-            if gone {
-                crate::often::deleted(&path);
-                lists_changed(&[]);
-            }
-        });
+        file_ops::delete_checked(target, move |p| mark.still(p), after);
     };
     crate::confirm_window::ask_then(question, item.by_keyboard, Box::new(yes));
 }
@@ -702,7 +710,8 @@ mod tests {
             assert!(body(name).contains("item.still_there()"), "{name}");
         }
         assert!(body("run").contains("if item.still_there()\n                && let Some(seq) = file_ops::put_on_clipboard("));
-        assert!(body("ask_delete").contains("move |p| mark.still(p)"));
+        assert!(body("ask_delete").contains("move |p| mark.still(p)") && body("ask_delete").contains("move || mark.still(&path)"));
+        assert!(body("run").contains("Delete => ask_delete(item, shift)"), "for good only with Shift, and only where Delete was offered");
         assert!(body("rename").contains("move |p| mark.still(p)"));
         assert_eq!(source.matches("Verb::Admin").count(), 1);
         assert!(!source.contains("remove_file") && !source.contains("remove_dir") && !source.contains("fs::rename"));

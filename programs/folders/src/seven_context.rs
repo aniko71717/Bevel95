@@ -21,11 +21,11 @@ pub(super) fn show(hwnd: HWND) {
         return;
     }
     let Some(action) = pick.action else { return };
-    let keyboard = pick.ended.keyboard;
+    let (keyboard, shift) = (pick.ended.keyboard, pick.ended.shift);
     match (subject, action) {
         // Even a command such as Unlock Drive, which can also be issued
         // outside the list, belongs to the items this menu was opened for.
-        (Subject::Items(ids), Action::Run(cmd)) if reselect(&ids) => run(hwnd, cmd, keyboard),
+        (Subject::Items(ids), Action::Run(cmd)) if reselect(&ids) => run(hwnd, cmd.with_shift(shift), keyboard),
         (Subject::Items(ids), Action::Context(Choice::PasteInto)) if ids.len() == 1 && reselect(&ids) => {
             if let [target] = targets().as_slice()
                 && target.kind == ItemKind::Folder
@@ -42,7 +42,7 @@ pub(super) fn show(hwnd: HWND) {
         (Subject::Background, Action::Context(Choice::Sort(by, reverse))) => {
             kit::update::<FolderHost>(|h| h.form.seven_sort(by, reverse));
         }
-        (Subject::Pane(t), Action::Context(choice)) => pane_command(hwnd, &t, choice, keyboard),
+        (Subject::Pane(t), Action::Context(choice)) => pane_command(hwnd, &t, choice, keyboard, shift),
         _ => {}
     }
 }
@@ -108,7 +108,7 @@ fn track(hwnd: HWND) -> Option<(Subject, Pick)> {
     Some((request.target, Pick { ended: result.ended, action }))
 }
 
-fn pane_command(hwnd: HWND, target: &PaneTarget, choice: Choice, keyboard: bool) {
+fn pane_command(hwnd: HWND, target: &PaneTarget, choice: Choice, keyboard: bool, shift: bool) {
     let Some(node) = kit::with::<FolderHost, _>(|h| h.form.seven_context_node(target)).flatten() else { return };
     match choice {
         Choice::ToggleBranch => kit::update::<FolderHost>(|h| h.form.seven_toggle_branch(target)),
@@ -138,7 +138,7 @@ fn pane_command(hwnd: HWND, target: &PaneTarget, choice: Choice, keyboard: bool)
         }
         Choice::OnNode(c) if matches!(node.kind, NodeKind::Drive(_) | NodeKind::Folder | NodeKind::MyComputer) => {
             let parent = Path::new(&node.id).parent().map(|p| p.to_string_lossy().into_owned());
-            run_tree_command(hwnd, node, parent, c, keyboard);
+            run_tree_command(hwnd, node, parent, c.with_shift(shift), keyboard);
         }
         _ => {}
     }

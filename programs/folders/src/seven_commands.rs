@@ -183,7 +183,7 @@ fn track(hwnd: HWND, b: B, keys: bool) -> Option<(B, bool)> {
     let (i, child) = outcome.chosen?;
     let action = if views { Action::Run(Command::View(picker::available(i,matches!(place, Shows::MyComputer))?)) } else { rows.get(i)?.action(child)? };
     match action {
-        Action::Run(cmd) if cmd.runs_after_menu(|| reselect(&held)) => run(hwnd, cmd, ended.keyboard),
+        Action::Run(cmd) if cmd.runs_after_menu(|| reselect(&held)) => run(hwnd, cmd.with_shift(ended.shift), ended.keyboard),
         Action::Run(_) | Action::Context(_) => {}
         Action::PinMenu => kit::update::<FolderHost>(|h| h.form.seven_pin_menu()),
         Action::ToggleNavigation => kit::update::<FolderHost>(|h| h.form.seven_toggle_pane()),

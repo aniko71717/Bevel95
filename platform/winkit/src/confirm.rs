@@ -26,11 +26,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::file_ops::{self, Target};
 use crate::kit::{self, Hosted, Kind, Look};
 use crate::file_ops::log;
+use crate::for_good::{self, Asked, End, Way};
 use crate::util::{rect_h, rect_w};
 
 /// What Yes does.
 enum Pending {
     Delete(Vec<Target>),
+    /// Deleting for good (`ask_for_good`): the one item's path, for Windows 7's facts, and the work.
+    ForGood(Option<String>, Box<dyn FnOnce()>),
     /// Empty Recycle Bin: the ids of the items the question named, and where to ask again when
     /// the Recycle Bin holds something else at Yes (`empty_after_yes`).
     EmptyRecycleBin(Vec<String>, Option<Box<Place>>),
@@ -90,7 +93,7 @@ impl Hosted for ConfirmHost {
                     show_message(place, &title, &text);
                 }
             }
-            Some(Pending::Then(yes)) => yes(),
+            Some(Pending::Then(yes) | Pending::ForGood(_, yes)) => yes(),
             Some(Pending::Choice(..)) | None => {}
         }
     }
@@ -118,6 +121,23 @@ fn take_over(pending: Pending, close_open: impl FnOnce()) {
     close_open();
     ASKED.with(|a| a.set(a.get() + 1));
     PENDING.with(|p| *p.borrow_mut() = Some(pending));
+}
+
+/// The questions asked on this thread so far, taken before something is read for a question that comes
+/// later (`came_too_late`).
+pub fn asked_so_far() -> u64 {
+    ASKED.with(Cell::get)
+}
+
+/// Whether a question whose reading began at `since` must be dropped: another was asked meanwhile and
+/// is open now. The person may be answering that one, and a late one in its place, the same window with
+/// other items in it, would get the answer (the review of 2026-12-31 on Shift+Delete, 1).
+pub fn came_too_late(since: u64) -> bool {
+    let late = asked_so_far() != since && PENDING.with(|p| p.borrow().is_some());
+    if late {
+        log("a question came too late: another was asked meanwhile and is open; the late one was dropped, nothing done");
+    }
+    late
 }
 
 /// Where a question goes and how it sits: the program's look, the window kind (the bar's own
@@ -163,11 +183,11 @@ fn ask(place: Place, question: Question, pending: Pending, by_keyboard: bool) {
     // are read on a thread of their own (nothing is touched) and are added to that same question if it
     // is still open: a late answer never opens, replaces or closes anything (the review of 2026-12-31, 2).
     if let (Some(path), true) = (one_file(&pending), asks_as_seven(&place, &question, &pending)) {
-        let (name, folder) = (one_name(&question), matches!(question, Question::Folder(_)));
+        let (name, folder) = (one_name(&question), matches!(question, Question::Folder(_) | Question::FolderForGood(_)));
         open(place, question, pending, by_keyboard, false, Details::named(&path, &name));
         let asked = ASKED.with(Cell::get);
         crate::off_thread::run("delete question", move || facts(&path, &name, folder), move |details| {
-            if ASKED.with(Cell::get) == asked && PENDING.with(|p| matches!(*p.borrow(), Some(Pending::Delete(_)))) {
+            if ASKED.with(Cell::get) == asked && PENDING.with(|p| matches!(*p.borrow(), Some(Pending::Delete(_) | Pending::ForGood(..)))) {
                 kit::update::<ConfirmHost>(|h| h.form.seven_facts(details));
             }
         });
@@ -176,8 +196,11 @@ fn ask(place: Place, question: Question, pending: Pending, by_keyboard: bool) {
     if !(place.look.theme.colors.luna && question.to_bin()) {
         return open(place, question, pending, by_keyboard, false, Details::default());
     }
+    let since = asked_so_far();
     let started = crate::off_thread::run("recycle bin picture", file_ops::recycle_bin_count, move |n: i64| {
-        open(place, question, pending, by_keyboard, n > 0, Details::default());
+        if !came_too_late(since) {
+            open(place, question, pending, by_keyboard, n > 0, Details::default());
+        }
     });
     if !started {
         log("a delete question: the Recycle Bin could not be read off the window's thread; no question");
@@ -185,28 +208,30 @@ fn ask(place: Place, question: Question, pending: Pending, by_keyboard: bool) {
 }
 
 /// Whether the question is asked in Windows 7's own window (`delete_seven`): under its frame, not
-/// Vista's (whose own was never measured). Undo Copy's question keeps the shared words: its copies go
+/// Vista's, whose Recycle Bin picture is not here; deleting for good under both (Vista's windows are
+/// the same, measured 2026-12-31). Undo Copy's question keeps the shared words: its copies go
 /// to the Recycle Bin, and Windows 7's words for these questions say "permanently".
 fn asks_as_seven(place: &Place, question: &Question, pending: &Pending) -> bool {
-    place.seven.as_ref().is_some_and(|g| !g.vista)
+    place.seven.as_ref().is_some_and(|g| !g.vista || question.for_good())
         && bevel_core::delete_seven::has(question)
-        && matches!(pending, Pending::Delete(_) | Pending::EmptyRecycleBin(..))
+        && matches!(pending, Pending::Delete(_) | Pending::EmptyRecycleBin(..) | Pending::ForGood(..))
 }
 
-/// The path of the one file or folder about to go to the Recycle Bin.
+/// The path of the one file or folder about to be deleted.
 fn one_file(pending: &Pending) -> Option<String> {
     match pending {
         Pending::Delete(targets) => match targets.as_slice() {
             [one] => Some(one.id.clone()),
             _ => None,
         },
+        Pending::ForGood(path, _) => path.clone(),
         _ => None,
     }
 }
 
 fn one_name(question: &Question) -> String {
     match question {
-        Question::File(name) | Question::Folder(name) => name.clone(),
+        Question::File(name) | Question::Folder(name) | Question::FileForGood(name) | Question::FolderForGood(name) => name.clone(),
         _ => String::new(),
     }
 }
@@ -247,8 +272,14 @@ fn open(place: Place, question: Question, pending: Pending, by_keyboard: bool, b
 
 /// Delete on the selected icons: the look's question for one file, one folder or several items.
 /// The look's own icons are never deleted (their menus have no Delete; a key leaves them out).
-pub fn ask_delete(place: Place, targets: Vec<Target>, by_keyboard: bool) {
+/// `shift`: Shift was held as Delete was pressed or chosen: for good (`ask_for_good`); so are items on
+/// a drive that has no Recycle Bin (`for_good::Way::NoBin`), which Windows deletes for good anyway.
+pub fn ask_delete(place: Place, targets: Vec<Target>, by_keyboard: bool, shift: bool) {
     let files: Vec<Target> = targets.into_iter().filter(|t| t.is_file()).collect();
+    let way = for_good::way_of(&files, shift);
+    if way != Way::Bin {
+        return ask_for_good(place, files, way, by_keyboard, || true, |_| {});
+    }
     let question = match files.as_slice() {
         [] => return,
         [one] if one.kind == ItemKind::Folder => Question::Folder(one.name.clone()),
@@ -256,6 +287,50 @@ pub fn ask_delete(place: Place, targets: Vec<Target>, by_keyboard: bool) {
         several => Question::Several(several.len()),
     };
     ask(place, question, Pending::Delete(files), by_keyboard);
+}
+
+/// The look's own question before `files` are deleted for good; Yes deletes exactly these, and only
+/// while each is still what it was as the question opened and `still` (asked last, on the job's
+/// thread) says yes; otherwise nothing is deleted, nothing asked again, and the look's message says
+/// so. `then` hears on this thread whether all of them are gone.
+pub fn ask_for_good(
+    place: Place,
+    files: Vec<Target>,
+    way: Way,
+    by_keyboard: bool,
+    still: impl FnOnce() -> bool + Send + 'static,
+    then: impl FnOnce(bool) + 'static,
+) {
+    let Some(question) = question_for_good(&files) else { return };
+    let refused = |place: Place, several: bool| {
+        let (title, text) = bevel_core::delete_confirm::nothing_deleted(place.era, several);
+        show_message(place, title, &text);
+    };
+    let several = files.len() > 1;
+    let Some(asked) = Asked::of(&files) else { return refused(place, several) };
+    let path = if let [one] = files.as_slice() { Some(one.id.clone()) } else { None };
+    let again = place.again();
+    let yes = move || {
+        let started = file_ops::on_thread_then("delete for good", move || for_good::delete(asked, way, still), move |end| {
+            if let (End::Refused, Some(place)) = (end, again) {
+                refused(place, several);
+            }
+            then(end == End::Gone);
+        });
+        if !started {
+            log("Delete for good: not started; nothing was deleted");
+        }
+    };
+    ask(place, question, Pending::ForGood(path, Box::new(yes)), by_keyboard);
+}
+
+fn question_for_good(files: &[Target]) -> Option<Question> {
+    match files {
+        [] => None,
+        [one] if one.kind == ItemKind::Folder => Some(Question::FolderForGood(one.name.clone())),
+        [one] => Some(Question::FileForGood(one.name.clone())),
+        several => Some(Question::SeveralForGood(several.len())),
+    }
 }
 
 /// The look's question `question`; Yes carries out `yes` (on this thread, after the window has
@@ -273,13 +348,14 @@ pub fn ask_choice(place: Place, question: Question, by_keyboard: bool, yes: Box<
     ask(place, question, Pending::Choice(yes, no), by_keyboard);
 }
 
-/// Closes the open question if it is an asker's own (`ask_then`, `ask_choice`), without an
+/// Closes the open question if it is an asker's own (`ask_then`, `ask_choice`) or one before a deletion
+/// for good, without an
 /// answer: its action is dropped first, so nothing of it is done (a choice's `no` is). A question
 /// of another kind (Delete, Empty Recycle Bin, Undo Copy) is left open. For the bar at its end and
 /// at a change of look or colors (the second review before 0.1.2, B2: Quick Launch's questions
 /// outlived the bar and its look).
 pub fn close_asked() {
-    if !PENDING.with(|p| matches!(*p.borrow(), Some(Pending::Then(_) | Pending::Choice(..)))) {
+    if !PENDING.with(|p| matches!(*p.borrow(), Some(Pending::Then(_) | Pending::Choice(..) | Pending::ForGood(..)))) {
         return;
     }
     drop_pending();
@@ -301,7 +377,11 @@ pub fn close_asked() {
 pub fn ask_empty(place: Place, by_keyboard: bool) {
     // Read whole or not at all (an outside review of 2026-12-12, fifth round, item 1): a question
     // asked about part of the Recycle Bin is never the ground for emptying it.
+    let since = asked_so_far();
     let started = crate::off_thread::run("recycle bin question", crate::recycle::read_whole, move |items: Option<Vec<crate::recycle::BinItem>>| {
+        if came_too_late(since) {
+            return;
+        }
         match items {
             Some(items) => ask_empty_items(place, items.into_iter().map(|b| (b.id, b.name)).collect(), by_keyboard),
             None => {
@@ -349,6 +429,7 @@ thread_local! {
 /// Yes to Empty Recycle Bin: on a counted file job's thread, emptied only if the Recycle Bin still
 /// holds exactly `asked`; changed: the question again (where `again` says) with what it holds now.
 fn empty_after_yes(asked: Vec<String>, again: Option<Box<Place>>) {
+    let since = asked_so_far();
     let job = EMPTY_JOB.with(Cell::get);
     let started = file_ops::on_thread_then(
         "desktop empty bin",
@@ -360,7 +441,7 @@ fn empty_after_yes(asked: Vec<String>, again: Option<Box<Place>>) {
             answer
         },
         move |answer| match (answer, again) {
-            (crate::recycle::EmptyAnswer::Changed(now), Some(place)) => ask_empty_items(*place, now, false),
+            (crate::recycle::EmptyAnswer::Changed(now), Some(place)) if !came_too_late(since) => ask_empty_items(*place, now, false),
             (crate::recycle::EmptyAnswer::Unread, Some(place)) => show_message(*place, crate::recycle::UNREAD_TITLE, crate::recycle::UNREAD_TEXT),
             _ => {}
         },
@@ -459,6 +540,8 @@ thread_local! {
     /// Where Undo's question or message goes while its checks are read on a thread of their own
     /// (`undo`); Some while they run.
     static UNDO_WAITING: RefCell<Option<Place>> = const { RefCell::new(None) };
+    /// The questions asked when that Undo began (`came_too_late`).
+    static UNDO_SINCE: Cell<u64> = const { Cell::new(0) };
     /// This thread's message-only window that hears when Undo's checks are known.
     static BACK: Cell<HWND> = const { Cell::new(null_mut()) };
 }
@@ -529,6 +612,7 @@ pub fn undo(place: Place) {
         return;
     };
     UNDO_WAITING.with(|w| *w.borrow_mut() = Some(place));
+    UNDO_SINCE.with(|s| s.set(asked_so_far()));
     let back = back as usize; // a window's id travels to the thread as a number
     let started = crate::undo::undo_off_thread(move |plan| {
         let raw = Box::into_raw(Box::new(plan));
@@ -561,6 +645,10 @@ fn undo_known(place: Place, plan: Option<crate::undo::Plan>) {
                 [one] => Question::EmptyOne(name_of(&one.path)),
                 several => Question::EmptySeveral(several.len()),
             };
+            // (dropped, `asking` puts the step back on the list, as No does)
+            if came_too_late(UNDO_SINCE.with(Cell::get)) {
+                return;
+            }
             let again = place.again().map(Box::new);
             ask(place, question, Pending::UndoCopy(take, left, again, Box::new(asking)), false);
         }
@@ -595,7 +683,8 @@ pub fn ask_recycle(place: Place, paths: Vec<String>) {
             Target { id: p, name, kind: if folder { ItemKind::Folder } else { ItemKind::File } }
         })
         .collect();
-    ask_delete(place, targets, false);
+    // (Shift held during a drag chooses a move, never a deletion for good.)
+    ask_delete(place, targets, false, false);
 }
 
 /// Windows' message box with the error picture and OK (`DiskBox::message`).
@@ -783,6 +872,76 @@ mod tests {
         PENDING.with(|p| *p.borrow_mut() = Some(Pending::EmptyRecycleBin(Vec::new(), None)));
         close_asked();
         assert!(matches!(PENDING.with(|p| p.borrow_mut().take()), Some(Pending::EmptyRecycleBin(..))), "another kind of question stays");
+    }
+
+    /// The question before a deletion for good: what it says by what it names; Yes does its work once,
+    /// every other end (No, the X, its program closing it, another question in its place) nothing, and
+    /// a Yes that comes after finds nothing to do. Whether it is for good was settled as it was asked:
+    /// nothing here looks at Shift.
+    #[test]
+    fn a_deletion_for_good_is_done_by_its_own_yes_alone() {
+        use std::rc::Rc;
+        let item = |name: &str, kind| Target { id: format!(r"C:\made up\{name}"), name: name.into(), kind };
+        let (a, f) = (item("a", ItemKind::File), item("F", ItemKind::Folder));
+        assert_eq!(question_for_good(&[]), None);
+        assert_eq!(question_for_good(std::slice::from_ref(&a)), Some(Question::FileForGood("a".into())));
+        assert_eq!(question_for_good(std::slice::from_ref(&f)), Some(Question::FolderForGood("F".into())));
+        assert_eq!(question_for_good(&[a, f]), Some(Question::SeveralForGood(2)));
+        let ends: [(&str, fn(), u32); 5] = [
+            ("yes", || ConfirmHost::activate(Part::Yes), 1),
+            ("no", || ConfirmHost::activate(Part::No), 0),
+            ("the X", ConfirmHost::request_close, 0),
+            ("closed by its program", close_asked, 0),
+            ("a new question in its place", || take_over(Pending::Delete(Vec::new()), drop_pending), 0),
+        ];
+        for (what, end, want) in ends {
+            let done = Rc::new(Cell::new(0));
+            let d = done.clone();
+            PENDING.with(|p| *p.borrow_mut() = Some(Pending::ForGood(None, Box::new(move || d.set(d.get() + 1)))));
+            end();
+            PENDING.with(|p| p.borrow_mut().take());
+            ConfirmHost::activate(Part::Yes);
+            assert_eq!(done.get(), want, "{what}");
+        }
+        let code = include_str!("confirm.rs").split("mod tests {").next().unwrap();
+        assert!(!code.contains("GetKeyState") && !code.contains("GetAsyncKeyState") && !code.contains("shift_at_choice"));
+    }
+
+    /// A question whose reading took long (Empty Recycle Bin's, Undo Copy's, XP's with the bin's picture)
+    /// never takes the place of one asked meanwhile and still open; without one it comes as ever.
+    #[test]
+    fn a_late_question_never_takes_the_place_of_a_newer_one() {
+        PENDING.with(|p| p.borrow_mut().take());
+        let since = asked_so_far();
+        assert!(!came_too_late(since));
+        take_over(Pending::ForGood(None, Box::new(|| {})), || {});
+        assert!(came_too_late(since), "Shift+Delete's question is open: the late one is dropped");
+        assert!(!came_too_late(asked_so_far()), "asked after it: the person's own newer wish");
+        assert!(PENDING.with(|p| matches!(p.borrow_mut().take(), Some(Pending::ForGood(..)))), "the open one keeps its work");
+        assert!(!came_too_late(since), "answered: nothing to take the place of");
+        // Every reading a question waits for asks.
+        let code = include_str!("confirm.rs").split("mod tests {").next().unwrap();
+        assert_eq!(code.matches("came_too_late(").count(), 5, "the function and its four uses");
+    }
+
+    /// Windows 7's window for all its questions about files, Vista's for those for good alone, the
+    /// shared window everywhere else and for the Start menu's Recycle Bin question.
+    #[test]
+    fn each_question_has_the_window_of_its_windows() {
+        let place = |vista: Option<bool>| {
+            let look = crate::look::for_look(Era::Win2000, bevel_core::colors16::Depth::TrueColor, bevel_core::scale::Scale::ONE);
+            let one = || bevel_core::fb::Framebuffer::new(1, 1, 0);
+            let seven = vista.map(|vista| Glass { glass: one(), at: (0, 0), screen: (1, 1), basic: true, active: true, vista });
+            Place { seven, ..Place::plain(look, Era::Win2000, Kind::Tool, RECT::default()) }
+        };
+        let good = || Pending::ForGood(None, Box::new(|| {}));
+        let (file, gone) = (Question::File("a".into()), Question::FileForGood("a".into()));
+        for (vista, bin, forever) in [(None, false, false), (Some(false), true, true), (Some(true), false, true)] {
+            let p = place(vista);
+            assert_eq!(asks_as_seven(&p, &file, &Pending::Delete(Vec::new())), bin, "{vista:?}");
+            assert_eq!(asks_as_seven(&p, &gone, &good()), forever, "{vista:?}");
+            assert!(!asks_as_seven(&p, &file, &Pending::Then(Box::new(|| {}))));
+        }
     }
 
     /// A choice (the bar's Size question): Yes runs only its first action; No, the X and every

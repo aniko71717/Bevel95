@@ -1888,6 +1888,8 @@ fn menu_key() {
 fn choose_item(of: StartItemOf, index: usize) {
     use bevel_core::start_item::{Command, Kind as Item_};
     let Some(command) = of.item.command_at(index) else { return };
+    // Delete chosen with Shift held is for good: read now, once.
+    let shift = bevel_winkit::for_good::shift_at_choice();
     if with_app(|app| matches!(app.menus.first().map(|p| &p.kind), Some(Kind::Test(_)) | None)).unwrap_or(true) {
         close(true);
         log(&format!("test long menu: {command:?} chosen in the item menu (it does nothing)"));
@@ -1925,12 +1927,12 @@ fn choose_item(of: StartItemOf, index: usize) {
         // come to the front); the rest once the window that was in front has it back.
         _ if crate::start_item::opens_something(command) => {
             let menus = vanish();
-            crate::start_item::run(command, &of.item);
+            crate::start_item::run(command, &of.item, shift);
             destroy(menus);
         }
         _ => {
             close(true);
-            crate::start_item::run(command, &of.item);
+            crate::start_item::run(command, &of.item, shift);
         }
     }
 }
@@ -2504,7 +2506,14 @@ fn choose(level: usize, index: usize) {
             None => return,
         },
         Kind::DesktopItem(kinds, ticket, offer) => match bevel_core::desktop::desktop_item_at_offering(&kinds, offer, index) {
-            Some(command) => Action::Desktop(command, ticket),
+            Some(command) => {
+                // Delete chosen with Shift held is for good: read now, once.
+                let command = command.with_shift(bevel_winkit::for_good::shift_at_choice());
+                if command == bevel_core::desktop::DesktopCommand::DeleteForGood {
+                    crate::desktop::note_for_good(ticket);
+                }
+                Action::Desktop(command, ticket)
+            }
             None => return,
         },
         Kind::OwnIcon => match bevel_core::tray_icon::command_at(index) {
