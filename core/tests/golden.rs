@@ -4087,6 +4087,12 @@ fn xp_scenes() -> Vec<Scene> {    use bevel_core::paint::PointerPart;
             scenes.push(Scene { section, name: format!("win7-{window}-basic-{label}"), caption: seven, image: framed_scene(window, q, true, false) });
             scenes.push(Scene { section, name: format!("vista-{window}-{label}"), caption: vista, image: framed_scene(window, q, true, true) });
         }
+        for (name, vista, caption) in [
+            ("win7-settings-general-pointers-basic", false, "Bevel95 Settings' General page under the 7 style (Basic): \"Keep pointers at their original size\" (GitHub issue 118), ticked"),
+            ("vista-settings-general-pointers", true, "Bevel95 Settings' General page under the Vista style: \"Keep pointers at their original size\" (GitHub issue 118), ticked"),
+        ] {
+            scenes.push(Scene { section, name: format!("{name}-{label}"), caption, image: sheet_scene(q, properties::Sheet::Bevel95, 0, true, vista, None) });
+        }
         scenes.push(Scene {
             section,
             name: format!("vista-settings-theme-{label}"),
@@ -4460,7 +4466,10 @@ fn sheet_scene_with(quarters: i32, sheet: properties::Sheet, page: usize, basic:
     let scale = Scale::from_quarters(quarters);
     let f = Fonts { regular: bevel_core::text::tahoma_cleartype(false), bold: bevel_core::text::tahoma_cleartype(true) };
     let style = if vista { BarStyle::Vista } else { BarStyle::Seven };
-    let values = properties::Values { bar_style: style, seven_aero: !basic, ..settings_values(&WIN2000, Era::Win2000) };
+    let mut values = properties::Values { bar_style: style, seven_aero: !basic, ..settings_values(&WIN2000, Era::Win2000) };
+    // The General page's box "Keep pointers at their original size", ticked, as the bar hands it over.
+    // (The Aero goldens of 2026-12-15 were drawn without it and stay.)
+    values.pointers.native_size = basic.then_some(true);
     let mut p = properties::Properties::new(sheet, Era::Win2000, values);
     p.show_page(page);
     p.drop = open;

@@ -74,11 +74,12 @@ pub fn scheme_label(set: Set, scheme: usize) -> String {
     format!("{name}{extra} (system scheme)")
 }
 
-/// A new scheme must count as a new choice even at the same size. Other
-/// looks keep their usual pointer grades, including 7's and Vista's masters.
+/// A new scheme must count as a new choice even at the same size. `native`: the look's
+/// pointers at size 1 whatever its size, in every look (GitHub issue 118: under 7, Vista
+/// and 3.1 since 2026-12-31).
 pub fn selected(set: Set, quarters: i32, sharp: bool, scheme: usize, native: bool) -> (Set, i32, usize) {
     let n = schemes(set).len();
-    let size = if native && n > 0 { 1 } else { grade(set, quarters, sharp) };
+    let size = if native { 1 } else { grade(set, quarters, sharp) };
     (set, size, if scheme < n { scheme } else { default_scheme(set) })
 }
 
@@ -190,7 +191,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_four_looks_with_mouse_properties_take_these_choices() {
+    fn schemes_are_the_four_looks_own_and_the_size_every_looks() {
         assert_eq!(scheme_label(Set::WinXp, default_scheme(Set::WinXp)), "Windows Default (system scheme)");
         assert_eq!(scheme_label(Set::Win2000, default_scheme(Set::Win2000)), "(None)");
         assert_eq!(scheme_label(Set::Win2000, 11), "Windows Black  (system scheme)");
@@ -199,8 +200,17 @@ mod tests {
         assert_eq!(scheme_index(Set::Win95, "Windows Standard (large)"), None);
         assert_eq!(scheme_index(Set::Win98, "Hands 1"), None);
         assert_eq!(scheme_index(Set::WinXp, "3D Pointers"), None);
-        assert_eq!(selected(Set::Win31, 16, false, 3, true), (Set::Win31, 4, 0));
-        assert_eq!(selected(Set::Win7, 16, true, 3, true), (Set::Win7, super::super::SHARP + 16, 0));
+        assert_eq!(selected(Set::Win31, 16, false, 3, false), (Set::Win31, 4, 0));
+        assert_eq!(selected(Set::Win7, 16, true, 3, false), (Set::Win7, super::super::SHARP + 16, 0));
+        // At their original size: Windows' own 32 x 32 pictures, whatever the size, sharp or not.
+        for set in [Set::Win31, Set::Win7] {
+            for (quarters, sharp) in [(4, true), (5, true), (8, true), (16, true), (16, false)] {
+                assert_eq!(selected(set, quarters, sharp, 0, true), (set, 1, 0));
+            }
+            for role in Role::ALL {
+                assert_eq!(chosen_picture(set, role, 1, 0), super::super::original(set, role), "{set:?} {role:?}");
+            }
+        }
         for set in [Set::Win95, Set::Win98, Set::Win2000, Set::WinXp] {
             assert_eq!(selected(set, 16, false, usize::MAX, false), (set, 4, default_scheme(set)));
             for (scheme, &name) in schemes(set).iter().enumerate() {

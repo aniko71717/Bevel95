@@ -1102,7 +1102,7 @@ impl Properties {
         match part {
             Part::Apply => self.changed,
             Part::MouseProperties => self.has_mouse_properties(),
-            Part::Check(Check::NativeSize) => self.has_mouse_properties() && self.values.pointers.on(),
+            Part::Check(Check::NativeSize) => self.has_native_size() && self.values.pointers.on(),
             Part::LanguageList => self.language.is_some(),
             Part::Clear => !self.documents_empty,
             Part::UsePcTime => self.values.clock_offset != 0,
@@ -1299,7 +1299,7 @@ impl Properties {
         self.values.bar_style = in_effect.bar_style;
         self.opened.era = in_effect.era;
         self.opened.bar_style = in_effect.bar_style;
-        if matches!(self.focus, Part::MouseProperties | Part::Check(Check::NativeSize)) && !self.has_mouse_properties() {
+        if self.focus == Part::MouseProperties && !self.has_mouse_properties() {
             self.focus = Part::Ok;
         }
     }
@@ -1319,9 +1319,12 @@ impl Properties {
     // Only the running look can open its window. A pending choice on the
     // Theme page does not change this until OK or Apply.
     fn has_mouse_properties(&self) -> bool {
-        self.sheet == Sheet::Bevel95
-            && self.values.pointers.native_size.is_some()
-            && matches!(self.opened.bar_style, BarStyle::Classic | BarStyle::Xp)
+        self.has_native_size() && matches!(self.opened.bar_style, BarStyle::Classic | BarStyle::Xp)
+    }
+
+    /// The box "Keep pointers at their original size": in every look (GitHub issue 118).
+    fn has_native_size(&self) -> bool {
+        self.sheet == Sheet::Bevel95 && self.values.pointers.native_size.is_some()
     }
 
     /// OK or Apply must not overwrite a later change with the size this
@@ -1783,7 +1786,7 @@ struct GeneralGroups {
 }
 
 fn general_groups(p: &Properties) -> GeneralGroups {
-    if p.has_mouse_properties() {
+    if p.has_native_size() {
         GeneralGroups {
             updates: Rect::new(24, 186, 296, 38),
             pointers: Rect::new(24, 232, 296, 79),
@@ -2138,6 +2141,8 @@ pub fn layout(p: &Properties, fonts: &Fonts) -> PropertiesLayout {
             if p.has_mouse_properties() {
                 let w = (label_w(Part::MouseProperties) + 24).max(75);
                 parts.push((Part::MouseProperties, Rect::new(g.pointers.right() - 12 - w, g.pointers_y() - 5, w, 23)));
+            }
+            if p.has_native_size() {
                 parts.push(check(Part::Check(Check::NativeSize), POINTERS_CHECK.0, g.pointers_y() + 20));
             }
             if p.values.portable {
@@ -4739,17 +4744,25 @@ mod tests {
             let g = general_groups(&p);
             let mut w = PropertiesWindow::new(p, &fonts);
             let visible = matches!(style, BarStyle::Classic | BarStyle::Xp);
-            for part in [open, size] {
-                assert_eq!(w.props.tab_stops().contains(&part), visible);
-                assert_eq!(w.layout.rect(part).is_some(), visible);
-            }
+            assert_eq!(w.props.tab_stops().contains(&open), visible);
+            assert_eq!(w.layout.rect(open).is_some(), visible);
+            // The size's box is every look's (GitHub issue 118).
+            assert!(w.props.tab_stops().contains(&size));
+            let native = w.layout.rect(size).unwrap();
             if !visible {
                 assert_eq!(w.props.access_key('m'), None);
-                assert!(!w.props.choose(size));
+                assert!(native.y > w.layout.rect(Part::Check(Check::Pointers)).unwrap().y && native.right() < g.pointers.right());
+                assert!(native.bottom() <= g.note_y(2) && g.note_y(2) + 13 + font.height <= g.pointers.bottom() - 2);
+                let mut ctl = kit::Controller::default();
+                let (x, y) = (native.x + 5, native.y + 5);
+                ctl.mouse_down(&mut w, x, y);
+                ctl.mouse_up(&mut w, x, y);
+                assert_eq!(w.props.native_size_change(), Some(true), "{style:?}");
+                assert!(w.props.enabled(Part::Apply) && w.props.choose(Part::Check(Check::Pointers)));
+                assert!(!w.props.enabled(size), "gray while Windows' own pointers are kept");
                 continue;
             }
             let r = w.layout.rect(open).unwrap();
-            let native = w.layout.rect(size).unwrap();
             assert!(r.x >= w.layout.rect(Part::Check(Check::Pointers)).unwrap().right() + 4);
             assert!(r.bottom() <= native.y && native.right() < g.pointers.right());
             assert!(native.bottom() <= g.note_y(2));
@@ -4786,8 +4799,11 @@ mod tests {
         assert!(p.choose(size));
         p.focus = size;
         assert!(p.follow_style(&Values { bar_style: BarStyle::Seven, ..v }));
-        assert!(!p.enabled(size));
-        assert_eq!(p.focus, Part::Ok);
+        assert!(p.enabled(size), "every look has the box");
+        assert_eq!(p.focus, size);
+        p.focus = Part::MouseProperties;
+        assert!(p.follow_style(&Values { bar_style: BarStyle::Vista, ..v }));
+        assert_eq!(p.focus, Part::Ok, "Vista has no Mouse Properties here");
         assert!(p.follow_style(&v));
         assert_eq!(p.native_size_change(), Some(true));
         p.opened = p.values;
