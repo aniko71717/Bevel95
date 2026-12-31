@@ -3631,9 +3631,8 @@ fn seven_number(bar: HWND, slot: usize, mods: bevel_core::win_number::Mods) {
                 return;
             }
             launch_seven_slot(&start);
-            if link.is_some() && plain && aero_now() {
-                with_app(|app| app.seven_launch = Some((start, Instant::now())));
-                crate::frame::start(bar, LAUNCH);
+            if link.is_some() && plain {
+                light_seven_start(bar, start);
             }
         }
         Act::StartAsAdmin => {
@@ -3689,6 +3688,14 @@ fn explore_my_computer() {
         log("Win+E: the folder program is not there; Windows' File Explorer opens");
     }
     window_list::launch("shell:MyComputerFolder");
+}
+
+/// Windows 7's answer to a pinned program just started from its slot `link`: a light blooms in its
+/// button (`seven::Launch`), with Aero and without (Windows 7 Basic had it over a running button's
+/// frame, measured 2026-12-30; Vista's Quick Launch, an ordinary band here, had none).
+fn light_seven_start(bar: HWND, link: String) {
+    with_app(|app| app.seven_launch = Some((link, Instant::now())));
+    crate::frame::start(bar, LAUNCH);
 }
 
 /// Only a plain, confirmed Explorer pin belongs to this route. Preserve
@@ -7754,11 +7761,7 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let over = matches!(seven_extra_at(x, y), Some(SevenExtra::Pinned(l)) if l == link);
                 if over && pinned_start_due(&link, std::time::Instant::now()) {
                     launch_seven_slot(&link);
-                    // Windows 7's launch feedback on the slot: under Aero (Basic as main, none).
-                    if aero_now() {
-                        with_app(|app| app.seven_launch = Some((link, Instant::now())));
-                        crate::frame::start(bar, LAUNCH);
-                    }
+                    light_seven_start(bar, link);
                 }
                 return 0;
             }
@@ -8455,6 +8458,19 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Read in the source: both ways a pinned slot starts its program (a click, Win+number) light its
+    /// button, and neither asks for Aero.
+    #[test]
+    fn a_pinned_start_lights_its_button_without_aero_too() {
+        let code = include_str!("bar.rs").split("\nmod tests {").next().unwrap();
+        assert_eq!(code.matches("light_seven_start(bar, ").count(), 2);
+        assert_eq!(code.matches("app.seven_launch = Some(").count(), 1);
+        for (at, _) in code.match_indices("light_seven_start(bar, ") {
+            let before = &code[..at];
+            assert!(!before[before.rfind("launch_seven_slot(").unwrap()..].contains("aero_now()"));
+        }
+    }
 
     #[test]
     fn only_an_automatic_start_logs_the_resolved_language_code() {

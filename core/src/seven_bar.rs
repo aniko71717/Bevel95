@@ -556,6 +556,30 @@ mod tests {
         assert!(mirrored.iter().zip(near).all(|(a, b)| a.abs_diff(b) <= 3), "the light follows the pointer: {mirrored:?} {near:?}");
     }
 
+    /// A pinned program's start lights its button without Aero too (Windows 7 Basic: over a running
+    /// button's frame, where Aero has the front one's), and nothing beside it; over once its time is.
+    #[test]
+    fn a_pinned_start_lights_without_aero_too() {
+        let regular = crate::text::Font::parse(include_str!("../tests/fixtures/tahoma-11px.font")).unwrap();
+        let bold = crate::text::Font::parse(include_str!("../tests/fixtures/tahoma-11px-bold.font")).unwrap();
+        let fonts = Fonts { regular: &regular, bold: &bold };
+        let red = Icon { width: 32, height: 32, pixels: vec![0xFFC0_2020; 1024] };
+        let pinned = |_| crate::paint::Pinned { icon: Some(red.clone()), task: None };
+        let bar = Bar { pinned: (0..2).map(pinned).collect(), clock: "3:45 PM".into(), ..Bar::default() };
+        let drawn = |launch: Option<(usize, u32)>| {
+            let mut fb = Framebuffer::new(800, seven::HEIGHT, 0);
+            paint_bar(&mut fb, &fonts, &Bar { seven_launch: launch, ..bar.clone() });
+            fb
+        };
+        let rest = drawn(None);
+        let changed = |fb: &Framebuffer| (0..800).filter(|&x| (0..seven::HEIGHT).any(|y| fb.get(x, y) != rest.get(x, y))).collect::<Vec<i32>>();
+        let lit = changed(&drawn(Some((1, 225))));
+        assert!((50..=62).contains(&lit.len()) && lit[lit.len() - 1] - lit[0] < 62, "one button's width: {lit:?}");
+        assert!(changed(&drawn(Some((0, 225)))).last() < lit.first(), "the other button is further left");
+        assert!(!changed(&drawn(Some((1, 2000)))).is_empty(), "the frame holds after the light");
+        assert!(changed(&drawn(Some((1, seven::LAUNCH_END_MS)))).is_empty());
+    }
+
     /// Which slot a window gets: pinned and running in the pinned place, several windows of one
     /// program are one task (the platform combines them), a program not pinned after the pinned
     /// ones in its first window's order, a shortcut whose target could not be read never matches
