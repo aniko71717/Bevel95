@@ -187,7 +187,7 @@ fn opening_takes_the_left_side_and_pushes_the_button() {
     open(&mut w, &s.0);
     assert!(w.search_open() && !w.tree_shown);
     assert_eq!(w.bar.checked, [Tool::Search]);
-    assert_eq!(w.rect(Part::List).unwrap().x, list.x + WIDTH);
+    assert_eq!(w.rect(Part::List).unwrap().x, list.x + w.companion().unwrap().width);
     assert_eq!(w.rect(Part::List).unwrap().right(), list.right());
     // Folders takes the side back.
     w.show_tree(true);
@@ -443,7 +443,7 @@ fn it_opens_on_this_computer_with_an_edge_and_a_moving_bar() {
     };
     // The strip of window face between the sidebar and the files, top to bottom.
     let fb = shot(&mut w);
-    for x in area.x + WIDTH - 4..area.x + WIDTH {
+    for x in area.x + w.companion().unwrap().width - 4..area.x + w.companion().unwrap().width {
         assert_eq!(fb.get(x, area.y + 5), 0xFFEC_E9D8);
         assert_eq!(fb.get(x, area.bottom() - 5), 0xFFEC_E9D8);
     }
@@ -525,7 +525,7 @@ fn results_take_the_files_place_until_left() {
     finish(&mut w);
     // A double-click on the first row opens it.
     let area = w.outer_area();
-    let (x, y) = (area.x + WIDTH + 30, area.y + 28);
+    let (x, y) = (area.x + w.companion().unwrap().width + 30, area.y + 28);
     assert_eq!(w.hit(x, y), Some(Part::Companion(Hit::Found(0))));
     w.companion_press(Hit::Found(0), x, y);
     assert!(w.companion_double(Hit::Found(0)).is_some());
@@ -537,4 +537,19 @@ fn results_take_the_files_place_until_left() {
     w.leave_results();
     assert_eq!((w.shown_title(), w.field.edit.text.as_str()), (title.as_str(), address.as_str()));
     assert!(!w.search_results_shown());
+}
+
+#[test]
+fn the_header_and_width_are_the_folders_bars() {
+    let s = Scratch::new("header");
+    let mut w = window();
+    w.show_tree(true);
+    let list = w.rect(Part::List).unwrap();
+    let pane = w.pane_layout().unwrap();
+    open(&mut w, &s.0);
+    assert_eq!(w.rect(Part::List).unwrap(), list);
+    let area = w.outer_area();
+    let l = w.companion().unwrap().layout(area);
+    assert_eq!(l.title, pane.header);
+    assert_eq!(Some(l.close), pane.close);
 }

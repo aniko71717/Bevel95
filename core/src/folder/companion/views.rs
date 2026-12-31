@@ -1,6 +1,7 @@
 //! What each view holds, top to bottom (`VIEWS` in search-panel.uc.js), and where it all goes.
 
 use super::*;
+use crate::folder::pane;
 
 const LINE: i32 = 14;
 const ROW: i32 = 17;
@@ -148,8 +149,8 @@ impl Flow<'_> {
     }
 
     /// A check box or radio button with its label; the label is bold while chosen.
-    fn mark(&mut self, radio: bool, on: bool, bold_when_on: bool, text: &str, action: Action) {
-        let bold = on && bold_when_on;
+    fn mark(&mut self, radio: bool, on: bool, text: &str, action: Action) {
+        let bold = on;
         let font = if bold { self.c.bold.as_ref() } else { self.c.font.as_ref() };
         let lines = wrap(font, text, self.w - 17);
         let h = (lines.len() as i32 * LINE).max(15);
@@ -160,12 +161,12 @@ impl Flow<'_> {
 
     fn radios(&mut self, group: Group, labels: &[&str]) {
         for (n, label) in labels.iter().enumerate() {
-            self.mark(true, self.c.radios[group as usize] == n as u8, true, label, Action::Radio(group, n as u8));
+            self.mark(true, self.c.radios[group as usize] == n as u8, label, Action::Radio(group, n as u8));
         }
     }
 
-    fn check(&mut self, check: Check, label: &str, bold: bool) {
-        self.mark(false, self.c.checks[check as usize], bold, label, Action::Check(check));
+    fn check(&mut self, check: Check, label: &str) {
+        self.mark(false, self.c.checks[check as usize], label, Action::Check(check));
     }
 
     fn field(&mut self, r: Rect, id: FieldId, enabled: bool) {
@@ -254,11 +255,11 @@ impl Flow<'_> {
             self.y += 24;
         }
         if self.category(2, "More advanced options") {
-            self.check(Check::System, "Search system folders", true);
-            self.check(Check::Hidden, "Search hidden files and folders", true);
-            self.check(Check::Subfolders, "Search subfolders", true);
-            self.check(Check::Case, "Case sensitive", true);
-            self.check(Check::Tape, "Search tape backup", true);
+            self.check(Check::System, "Search system folders");
+            self.check(Check::Hidden, "Search hidden files and folders");
+            self.check(Check::Subfolders, "Search subfolders");
+            self.check(Check::Case, "Case sensitive");
+            self.check(Check::Tape, "Search tape backup");
         }
     }
 
@@ -314,9 +315,9 @@ impl Flow<'_> {
             View::Media => {
                 self.title("Search by any or all of the criteria below.");
                 self.words("Which type of file?", false, 4);
-                self.check(Check::Pictures, "Pictures and Photos", false);
-                self.check(Check::Music, "Music", false);
-                self.check(Check::Video, "Video", false);
+                self.check(Check::Pictures, "Pictures and Photos");
+                self.check(Check::Music, "Music");
+                self.check(Check::Video, "Video");
                 self.file_fields();
                 self.criteria();
                 self.buttons(&[("Back", Go(View::Files)), ("Search", Action::Search)]);
@@ -498,15 +499,19 @@ impl Companion {
 
     /// The view's items; their number and order do not depend on the width.
     pub(super) fn items(&self) -> Vec<Item> {
-        self.flow(WIDTH - EDGE_W - PANEL_LEFT - PANEL_RIGHT - 2 * PAD_X).0
+        self.flow(self.width - EDGE_W - PANEL_LEFT - PANEL_RIGHT - 2 * PAD_X).0
     }
 
     /// Everything's place when the folder window's middle is `area`.
     pub(super) fn layout(&self, area: Rect) -> Laid {
-        let sidebar = Rect::new(area.x, area.y, WIDTH.min(area.w.max(0)), area.h);
-        let title = Rect::new(sidebar.x, sidebar.y, sidebar.w, TITLE_H.min(sidebar.h));
-        let close = Rect::new(title.right() - 19, title.y + 3, 16, 16);
-        let content = Rect::new(sidebar.x, title.bottom(), (sidebar.w - EDGE_W).max(0), (sidebar.h - title.h).max(0));
+        let sidebar = Rect::new(area.x, area.y, self.width.min(area.w.max(0)), area.h);
+        // The header and close button where `pane::layout_xp` puts the Folders bar's.
+        let w = (sidebar.w - EDGE_W).max(0);
+        let title = Rect::new(sidebar.x, sidebar.y, w, pane::XP_HEADER_H.min(sidebar.h));
+        let close = Rect::new(title.right() - 21, title.y, 20, 17);
+        // Under the header's line and white row.
+        let top = (title.h + 2).min(sidebar.h);
+        let content = Rect::new(sidebar.x, sidebar.y + top, w, sidebar.h - top);
         let width = (content.w - PANEL_LEFT - PANEL_RIGHT).max(0);
         let max = (content.h - PANEL_BOTTOM - PANEL_TOP).max(0);
         let inner = (width - 2 * PAD_X).max(40);

@@ -1476,6 +1476,18 @@ impl FolderWindow {
         self.fit();
     }
 
+    /// The Search Companion takes exactly the Folders bar's place, so changing between them moves
+    /// nothing.
+    fn size_companion(&mut self) {
+        if self.companion.is_none() {
+            return;
+        }
+        let l = pane::layout_xp(self.outer_area(), self.tree_width);
+        if let Some(c) = &mut self.companion {
+            c.width = l.header.w + l.split.w;
+        }
+    }
+
     fn frame(&self) -> i32 {
         window::sizable_border(self.maximized)
     }
@@ -1485,7 +1497,7 @@ impl FolderWindow {
     fn panes_area(&self) -> Rect {
         let r = self.outer_area();
         // The Search Companion takes the left; the files have what is left.
-        let side = self.companion.as_ref().map_or(0, |_| companion::WIDTH.min(r.w.max(0)));
+        let side = self.companion.as_ref().map_or(0, |c| c.width.min(r.w.max(0)));
         Rect::new(r.x + side, r.y, r.w - side, r.h)
     }
 
@@ -1933,6 +1945,7 @@ impl FolderWindow {
 
     /// Puts the icons' area where the list shows it, scrolled, and keeps the scrolling in range.
     fn fit(&mut self) {
+        self.size_companion();
         let (above, after_menu, _) = self.row_shifts();
         if self.explorer()
             && let Some(font) = &self.font

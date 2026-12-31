@@ -1,7 +1,7 @@
 //! Windows XP's Search Companion in the folder window: a sidebar at the left of the files, ported
 //! from a userChrome script (search-panel.uc.js and search-panel.css). Lengths and colors named
-//! "css" come from that stylesheet. The sidebar's width and its title row are not in it: they are
-//! provisional. Only the Luna blue colors are here (Bevel95's XP style has no other scheme).
+//! "css" come from that stylesheet. The sidebar's width, header and close box are the
+//! Folders bar's. Only the Luna blue colors are here (Bevel95's XP style has no other scheme).
 //!
 //! Everything but the file system's special places, the search's thread and the opening of a file
 //! is here, so it is tested without a window.
@@ -31,11 +31,7 @@ use crate::text::{Font, Fonts};
 use art::Id;
 use engine::{DateFilter, DateKind, Outcome, Query, SizeFilter};
 
-/// The sidebar's width (provisional).
-pub const WIDTH: i32 = 217;
-/// The row with "Search" and the close box (provisional).
-pub(crate) const TITLE_H: i32 = 22;
-/// The strip of window face at the sidebar's right, between it and the files (provisional).
+/// The strip of window face at the sidebar's right, between it and the files (the Folders bar's).
 pub(crate) const EDGE_W: i32 = 4;
 pub(crate) const BAR: i32 = 17;
 /// css `.sc-panel`: from the content's left, right and bottom, and the room kept above it.
@@ -271,6 +267,8 @@ pub(crate) enum After {
 #[derive(Clone, Debug)]
 pub struct Companion {
     pub view: View,
+    /// The Folders bar's width and the strip at its right (the window sets it).
+    pub width: i32,
     pub prefs: Prefs,
     pub places: Places,
     pub today: Today,
@@ -321,6 +319,8 @@ impl Companion {
     pub fn new(places: Places, today: Today, prefs: Prefs) -> Companion {
         let mut c = Companion {
             view: View::Files,
+            // Until the window names the Folders bar's.
+            width: 204,
             prefs,
             places,
             today,

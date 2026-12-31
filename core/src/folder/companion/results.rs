@@ -28,8 +28,8 @@ fn type_text(f: &engine::Found) -> String {
 
 impl Companion {
     /// The list's place: what the sidebar leaves of `area`.
-    fn files(area: Rect) -> Rect {
-        Rect::new(area.x + WIDTH, area.y, (area.w - WIDTH).max(0), area.h)
+    fn files(&self, area: Rect) -> Rect {
+        Rect::new(area.x + self.width, area.y, (area.w - self.width).max(0), area.h)
     }
 
     /// How many whole rows fit, and the first one shown.
@@ -40,7 +40,7 @@ impl Companion {
     }
 
     fn found_bar(&self, area: Rect) -> Option<Rect> {
-        let files = Self::files(area);
+        let files = self.files(area);
         let (fit, _) = self.found_rows(area);
         (self.outcome.results.len() as i32 > fit && files.h > HEAD + 3 * BAR && files.w > BAR)
             .then(|| Rect::new(files.right() - BAR, files.y + HEAD, BAR, files.h - HEAD))
@@ -58,7 +58,7 @@ impl Companion {
     }
 
     pub(super) fn found_hit(&self, area: Rect, x: i32, y: i32) -> Option<Hit> {
-        let files = Self::files(area);
+        let files = self.files(area);
         if !self.shown || !files.contains(x, y) {
             return None;
         }
@@ -110,7 +110,7 @@ impl Companion {
     }
 
     pub(super) fn paint_found(&self, fb: &mut Framebuffer, fonts: &Fonts, area: Rect) {
-        let files = Self::files(area);
+        let files = self.files(area);
         if files.w <= 0 || files.h <= HEAD {
             return;
         }

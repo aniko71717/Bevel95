@@ -837,7 +837,12 @@ fn xp_kind(kind: NodeKind, open: bool) -> Option<crate::xp_icons::XpIcon> {
 /// toolbar button's frame (`folder-tree-close-hot`).
 pub fn paint_chrome_xp(fb: &mut Framebuffer, font: &Font, l: &Layout, close: u8) {
     fb.fill(l.split, XP_FACE);
-    let h = l.header;
+    paint_header_xp(fb, font, l.header, "Folders", l.close, close);
+}
+
+/// XP's pane header alone, with its line, white row and close button: the Folders bar's and the
+/// Search Companion's.
+pub(super) fn paint_header_xp(fb: &mut Framebuffer, font: &Font, h: Rect, title: &str, close_box: Option<Rect>, close: u8) {
     if h.w <= 0 || h.h <= 0 {
         return;
     }
@@ -850,9 +855,9 @@ pub fn paint_chrome_xp(fb: &mut Framebuffer, font: &Font, l: &Layout, close: u8)
     fb.fill(Rect::new(h.x, h.bottom() + 1, h.w, 1), rgb(0xFFFFFF));
     let mut text = Framebuffer::new((h.w - 24).max(0), h.h, 0);
     text.blit_part(fb, Rect::new(h.x, h.y, text.width, text.height), 0, 0);
-    font.draw(&mut text, XP_TITLE.0, XP_TITLE.1, "Folders", rgb(0x000000));
+    font.draw(&mut text, XP_TITLE.0, XP_TITLE.1, title, rgb(0x000000));
     fb.blit(&text, h.x, h.y);
-    if let Some(b) = l.close {
+    if let Some(b) = close_box {
         if close > 0 {
             let buttons = super::xp_bar::picture(super::xp_bar::Part::Button);
             crate::luna::lay_part(fb, crate::luna::Part::Folder(super::xp_bar::Part::Button), &buttons, 6, i32::from(close.min(2)), (4, 4, 4, 4), b);
@@ -868,7 +873,7 @@ pub fn paint_chrome_xp(fb: &mut Framebuffer, font: &Font, l: &Layout, close: u8)
     }
 }
 
-/// Where "Folders" is drawn in XP's header (the pen, from the header's corner).
+/// Where the title is drawn in XP's header (the pen, from the header's corner).
 const XP_TITLE: (i32, i32) = (6, 5);
 
 /// Paints the rows into `area` (the rows' part of the tree, scroll bars excluded), the tree

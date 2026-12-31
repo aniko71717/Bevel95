@@ -2,6 +2,7 @@
 
 use super::views::{Item, Kind, Laid, wrap};
 use super::*;
+use crate::folder::pane;
 use crate::fb::Framebuffer;
 use crate::{luna_controls, luna_scroll};
 
@@ -121,15 +122,6 @@ fn lines(fb: &mut Framebuffer, font: &Font, x: i32, y: i32, lines: &[String], co
         let w = font.draw(fb, x, at, line, color);
         if underline {
             fb.hline(x, at + font.ascent + 1, w, color);
-        }
-    }
-}
-
-fn tri_close(fb: &mut Framebuffer, r: Rect) {
-    for i in 0..8 {
-        for x in [r.x + 4 + i, r.x + 5 + i] {
-            fb.set(x, r.y + 4 + i, TEXT);
-            fb.set(x, r.y + 11 - i, TEXT);
         }
     }
 }
@@ -295,17 +287,11 @@ impl Companion {
         if self.shown {
             self.paint_found(fb, fonts, area);
         }
-        fb.fill(l.title, FACE);
-        fonts.bold.draw(fb, l.title.x + 6, l.title.y + (l.title.h - fonts.bold.height) / 2, "Search", TEXT);
-        if self.hot == Some(Hit::Close) || held == Some(Hit::Close) {
-            fb.frame(
-                l.close,
-                if held == Some(Hit::Close) { GRAY } else { WHITE },
-                if held == Some(Hit::Close) { WHITE } else { GRAY },
-            );
-        }
-        tri_close(fb, l.close);
-        fb.fill(Rect::new(l.content.right(), l.content.y, l.sidebar.right() - l.content.right(), l.content.h), FACE);
+        // The Folders bar's own header, and its 4-pixel strip of face at the right.
+        fb.fill(Rect::new(l.title.right(), l.sidebar.y, l.sidebar.right() - l.title.right(), l.sidebar.h), FACE);
+        fb.fill(Rect::new(l.content.x, l.title.bottom(), l.content.w, l.content.y - l.title.bottom()), FACE);
+        let close = if held == Some(Hit::Close) { 2 } else { u8::from(self.hot == Some(Hit::Close)) };
+        pane::paint_header_xp(fb, fonts.regular, l.title, "Search", Some(l.close), close);
         for row in 0..l.content.h {
             fb.hline(
                 l.content.x,
