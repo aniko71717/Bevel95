@@ -3521,7 +3521,7 @@ pub fn set_seven_peek(on: bool) {
 }
 
 /// Whether Windows key + E is Bevel95's (2026-12-09): the setting says classic and the look has
-/// Bevel95's own folder windows. Shift+Win+E still passes through to Windows.
+/// Bevel95's own folder windows. (Shift+Win+E is Windows' own File Explorer whatever this says.)
 pub fn explore_is_ours(win_e: WinE, style: bevel_core::theme::BarStyle, xp_own: bool, seven_own: bool) -> bool {
     win_e == WinE::Classic && bevel_core::folder::shortcut::own_folder_windows(style, xp_own, seven_own)
 }
@@ -3688,6 +3688,14 @@ fn explore_my_computer() {
         log("Win+E: the folder program is not there; Windows' File Explorer opens");
     }
     window_list::launch("shell:MyComputerFolder");
+}
+
+/// Shift + Windows key + E was taken by the keyboard hook (`keys::WM_EXPLORE` with wParam 1): Windows'
+/// own File Explorer, a new window where Windows' own Win+E opens it (explorer.exe without arguments,
+/// by its whole path, as the Start menu starts it where a look has no folder windows of its own).
+fn explore_windows_own() {
+    log("Shift+Win+E: Windows' own File Explorer");
+    window_list::launch(&start_menu::windows_explorer());
 }
 
 /// Windows 7's answer to a pinned program just started from its slot `link`: a light blooms in its
@@ -5200,8 +5208,8 @@ fn tick(bar: HWND) {
     bevel_winkit::log::watch_gui_resources();
     // An Aero Peek whose pointer left unnoticed ends (no full-screen surface stays without its cause).
     crate::peek::guard();
-    // Whether Win+E is Bevel95's now (the keyboard hook asks only this; the look, the style and the
-    // setting can change at any moment).
+    // Whether Win+E without Shift is Bevel95's now (the keyboard hook asks only this; the look, the
+    // style and the setting can change at any moment).
     if let Some(ours) = with_app(|app| handles_explore(app)) {
         keys::set_explore(ours);
     }
@@ -8193,12 +8201,17 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
             return 0;
         }
         // Windows key + E, taken by the keyboard hook (2026-12-09): asked again here, as the look
-        // may have changed since the press; an open menu of ours closes first.
+        // may have changed since the press; an open menu of ours closes first. With Shift (wParam 1):
+        // Windows' own File Explorer, whatever the look and the setting.
         m if m == keys::WM_EXPLORE.id() => {
             let ours_now = with_app(|app| handles_explore(app)).unwrap_or(false);
-            if ours() && ours_now {
+            if ours() && (ours_now || wparam != 0) {
                 popup::close(false);
                 volume_popup::close(false);
+            }
+            if wparam != 0 {
+                explore_windows_own();
+            } else if ours() && ours_now {
                 explore_my_computer();
             } else {
                 // The E never reached Windows: its own File Explorer opens in its place.

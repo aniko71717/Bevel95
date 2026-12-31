@@ -292,7 +292,7 @@ impl WindowsKey {
 /// What Windows key + E opens (`win_e` in settings.txt, 2026-12-09): Bevel95's own Windows Explorer
 /// on My Computer (classic, the default) while the bar shows and the look has Bevel95's own folder
 /// windows (the classic looks; XP with its own folder windows), or always Windows' own File Explorer
-/// (windows). Shift+Win+E is always Windows' own.
+/// (windows). Shift+Win+E opens Windows' own in every look, whatever this says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WinE {
     #[default]
