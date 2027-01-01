@@ -68,6 +68,8 @@ pub struct Saved {
     /// XP's task pane: each kind of box folded (false) or open (true) once the person changed it
     /// (`xp_tasks::Section::key`); a box not here is XP's own default.
     pub xp_task_boxes: BTreeMap<String, bool>,
+    /// The XP Search Companion's preferences. Search words and history are never saved.
+    pub xp_search: super::companion::Prefs,
     /// By folder: its path in lower case, or "::my-computer".
     pub windows: BTreeMap<String, Window>,
     /// The Explorer window (the one with the tree) as it was last closed: one place for all of
@@ -235,6 +237,7 @@ impl Default for Saved {
             status_bar: true,
             status_bar_xp: false,
             xp_task_boxes: BTreeMap::new(),
+            xp_search: Default::default(),
             windows: BTreeMap::new(),
             explorer: None,
             seven_window: None,
@@ -268,6 +271,17 @@ impl Saved {
             }
             if let Some(v) = line.strip_prefix("status_bar_xp = ") {
                 saved.status_bar_xp = v.trim() == "yes";
+                continue;
+            }
+            if let Some(v)=line.strip_prefix("xp_search_off = ") {
+                for name in v.split_whitespace() {
+                    match name {
+                        "character"=>saved.xp_search.character_off=true,
+                        "balloons"=>saved.xp_search.balloons_off=true,
+                        "autocomplete"=>saved.xp_search.autocomplete_off=true,
+                        _=>(),
+                    }
+                }
                 continue;
             }
             if let Some(v) = line.strip_prefix("xp_task_box ") {
@@ -415,6 +429,13 @@ impl Saved {
         out += &format!("status_bar = {}\n", if self.status_bar { "yes" } else { "no" });
         if self.status_bar_xp {
             out += "status_bar_xp = yes\n";
+        }
+        if self.xp_search!=Default::default() {
+            out += "xp_search_off =";
+            if self.xp_search.character_off { out+=" character"; }
+            if self.xp_search.balloons_off { out+=" balloons"; }
+            if self.xp_search.autocomplete_off { out+=" autocomplete"; }
+            out+="\n";
         }
         for (name, open) in &self.xp_task_boxes {
             out += &format!("xp_task_box {name} = {}\n", if *open { "open" } else { "closed" });

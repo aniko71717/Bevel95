@@ -3754,6 +3754,44 @@ Measured at 96 DPI on the Windows 7 Reference PCs (window pixels, the frame 8 wi
 - **Run**: 413 x 210 at (8, 356) (4 above the bar's top at 570): Windows 7's Run's client, two rows higher in the window.
 - **The Start menu's arrow menu**: Switch User, Log Off, Lock | Restart | Sleep, Hibernate, Shut Down.
 
+## XP's Search Companion (`core::folder::companion`)
+
+On XP, choose Search in a folder window or press F3, Ctrl+E or Ctrl+F (the three keys XP itself took;
+the same key closes it again). The Search Companion takes the Folders pane’s place. The Start menu
+still opens Quick Search. The other folder-window looks are unchanged.
+
+### Measurements at 96 DPI
+
+On an 800 × 600 XP Reference PC the maximized companion runs from (0, 112) to (203, 569) inclusive.
+The 200-pixel header shares the Folders bar’s caption and close box, with a four-pixel divider at the
+right. The blue background runs from #8CAAE6 to #6487DC. The panel is #D6DFF7 with a white outline.
+With Rover, it grows upward to y=141 from the tail at y=483. Without Rover it starts at (10, 146)
+and grows downward. The long forms scroll between the heading and the pinned buttons. The lettering
+is Tahoma 11 pixels per em with a 13-pixel line. Active links underline on hover.
+
+The XP page icons, speech tail, progress strip and watermark are in the shared picture file. The
+location and result icons come from XP’s shell32.dll and srchui.dll. Rover uses the original 80 × 80
+indexed drawings from rover.acs at 100 ms per frame, including the entrance, exit, greeting, search
+cycle and seven tricks. The resting frame stays still. The chooser previews Rover only.
+
+### Local search
+
+Search reads ordinary files on fixed local volumes in the background. The name, media, document,
+date, size, visibility and subfolder filters run without an index. Content matching is for small
+plain-text files only. A partial answer is marked when data was skipped or a limit was reached: 20
+seconds, 300 results, 1 MiB of a file and 64 MiB in all. “Look in” starts with the window’s own folder,
+last in the list as on XP. A search of every drive reads the person’s own folders first, as XP did
+for pictures, music and video. Other programs can go on saving, renaming and deleting meanwhile.
+Stop, Back, Up, changing place or tab and closing the pane discard any outstanding search.
+Search text and results stay in memory. Only the three preference switches can go into folders.txt.
+
+The result list replaces the files during and after a search. Its details header starts at x=204.
+The first row is at y=132. Name and In Folder are each 180 pixels wide. Size is 96 and Type is 120.
+The last width is estimated at 120 from the scrollbar. Open a selected result with Enter or a double
+click. Rename, delete, drop, context menus, sorting and
+column resizing are unavailable in this list. Unimplemented services such as Internet, people and
+computer searches and changing the indexing service are disabled.
+
 ## Windows 7: the starting button, Explorer's rows, Libraries, Delete (2026-12-30, the Windows 7 Reference PCs)
 
 - **A pinned button's start**: the light seen from about 134 ms, strongest at 225 ms, gone at about 1.1 s; the frame holds to

@@ -177,6 +177,13 @@ pub fn push_button(fb: &mut Framebuffer, font: &Font, r: Rect, label: &str, defa
         State::Normal if default => 4,
         s => s as i32,
     };
+    push_button_in(fb, font, r, label, state, focused, enabled, keys);
+}
+
+/// A push button in the picture's state `state` (a `State`, or 4: the default button's blue edge),
+/// for a caller that knows itself where the pointer is.
+#[allow(clippy::too_many_arguments)]
+pub fn push_button_in(fb: &mut Framebuffer, font: &Font, r: Rect, label: &str, state: i32, focused: bool, enabled: bool, keys: bool) {
     lay(fb, &PUSH_BUTTON, state, r);
     // XP's themed caption stands half the spare rows down, rounded down (one row lower than the
     // classic rule on an odd height: Solitaire's 23-row OK and Cancel, `winxp-truecolor-sol-options`;

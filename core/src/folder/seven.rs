@@ -165,6 +165,9 @@ impl FolderWindow {
     }
 
     pub fn set_seven(&mut self, glass: Option<Glass>, place: Place) {
+        if glass.is_some() && self.search_open() {
+            self.close_search();
+        }
         self.view.seven_window = glass.is_some();
         self.view.set_seven_libraries(glass.is_some() && place == Place::Libraries);
         if let Some(mut glass) = glass {

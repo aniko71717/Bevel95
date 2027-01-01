@@ -42,16 +42,33 @@ pub fn asked_on_this_thread() -> u32 {
 /// A known folder's path (FOLDERID_Desktop and the like). Windows verifies that it exists: a
 /// folder redirected to a network share asks the network (never on a window's thread).
 pub fn known_folder(id: &GUID) -> Option<PathBuf> {
+    known_folder_with_flags(id, KF_FLAG_DEFAULT as u32)
+}
+
+/// Get only the configured path. A search can reject a redirected folder before any
+/// attempt to verify it on a remote drive. The caller must check the path before use.
+pub fn known_folder_unverified(id: &GUID) -> Option<PathBuf> {
+    known_folder_with_flags(id, windows_sys::Win32::UI::Shell::KF_FLAG_DONT_VERIFY as u32)
+}
+
+fn known_folder_with_flags(id: &GUID, flags: u32) -> Option<PathBuf> {
     ASKED.with(|a| a.set(a.get().wrapping_add(1)));
     let mut path: PWSTR = null_mut();
     // SAFETY: Windows allocates the string; it is read up to its terminating null and then
     // freed with CoTaskMemFree, as the API requires.
     unsafe {
-        let ok = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT as u32, null_mut(), &mut path) == 0 && !path.is_null();
-        let result = ok.then(|| {
+        let ok = SHGetKnownFolderPath(id, flags, null_mut(), &mut path) == 0 && !path.is_null();
+        let result = if ok {
             let len = (0..).take_while(|&i| *path.add(i) != 0).count();
-            PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(path, len)))
-        });
+            let units = std::slice::from_raw_parts(path, len);
+            if flags == KF_FLAG_DEFAULT as u32 {
+                Some(PathBuf::from(String::from_utf16_lossy(units)))
+            } else {
+                String::from_utf16(units).ok().map(PathBuf::from)
+            }
+        } else {
+            None
+        };
         CoTaskMemFree(path as *const c_void);
         result
     }

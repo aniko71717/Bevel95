@@ -15,6 +15,7 @@
 #![windows_subsystem = "windows"]
 
 mod props;
+mod search;
 mod seven_commands;
 mod seven_context;
 mod seven_window;
@@ -439,6 +440,7 @@ static WANTED: Mutex<Option<HashMap<usize, Vec<String>>>> = Mutex::new(None);
 /// One folder window.
 struct FolderHost {
     form: FolderWindow,
+    search: search::Pending,
     id: usize,
     shows: Shows,
     /// Its reader stops when this is set.
@@ -1193,7 +1195,9 @@ fn kind_of(item: &Item) -> ItemKind {
 /// (`kind_of`: a drive found locked has Unlock Drive... in 98's and 2000's File menu too).
 fn menu_state(h: &FolderHost, can_paste: bool) -> menus::State {
     let mut state = h.form.menu_state(can_paste);
-    state.kinds = h.form.view.selection().into_iter().map(|i| kind_of(&h.form.view.items[i])).collect();
+    if !h.form.search_results_shown() {
+        state.kinds = h.form.view.selection().into_iter().map(|i| kind_of(&h.form.view.items[i])).collect();
+    }
     state
 }
 
@@ -2445,7 +2449,7 @@ fn apply_facts(hwnd: HWND, id: usize, facts: Facts) {
             if before > 0 {
                 log(&format!("folders: a place's reading came after its items: {before} items shown, {} after it", h.form.view.items.len()));
             }
-            changed = Some((wide(&h.form.title), h.form.icon.clone()));
+            changed = Some((wide(h.form.shown_title()), h.form.caption_icons().0));
         });
         changed
     });
@@ -2591,6 +2595,7 @@ fn create_window(shows: Shows, exploring: bool, facts: Facts) -> Option<HWND> {
     let stop = Arc::new(AtomicBool::new(false));
     let mut host = FolderHost {
         form,
+        search: search::Pending::default(),
         id,
         shows: shows.clone(),
         stop: stop.clone(),
@@ -2758,6 +2763,7 @@ fn navigate(hwnd: HWND, to: Option<Shows>, go: Go) {
         }
         h.id = id;
         h.shows = shows.clone();
+        search::moved(h);
         h.select = None;
         h.asked = Some(std::time::Instant::now());
         let in_documents = h.form.tree.selected().is_some_and(|n| n.kind == NodeKind::MyDocuments)
@@ -3368,7 +3374,7 @@ fn folder_drop(hwnd: HWND, phase: bevel_winkit::dragdrop::Phase, over: &bevel_wi
     kit::scope::<FolderHost, _>(hwnd, || {
         let scale = kit::look_of::<FolderHost>().map_or(bevel_core::scale::Scale::ONE, |l| l.scale);
         let (x, y) = (scale.old(over.x), scale.old(over.y));
-        if phase == Phase::Leave {
+        if phase == Phase::Leave || kit::with::<FolderHost, _>(|h| h.form.search_results_shown()).unwrap_or(true) {
             HOVER.with(|h| h.borrow_mut().remove(&(hwnd as isize)));
             kit::update::<FolderHost>(|h| {
                 h.form.show_drop(DropAt::Nowhere);
@@ -4134,6 +4140,7 @@ fn set_tree(hwnd: HWND, shown: bool) {
     let Some(icon) = kit::with::<FolderHost, _>(|h| {
         h.form.show_tree(shown);
         if shown {
+            h.search = search::Pending::default();
             let chain = tree_chain(h.form.era, &h.shows, false, &h.facts);
             let page = h.form.tree_page();
             h.form.tree.follow(chain, page);
@@ -4146,8 +4153,9 @@ fn set_tree(hwnd: HWND, shown: bool) {
         return;
     };
     kit::set_program_icons::<FolderHost>(&icon, &icon);
+    // The tree takes a search's place: its title and icon go with it.
+    search::caption(hwnd);
     kit::update::<FolderHost>(|_| {});
-    let _ = hwnd;
 }
 
 trait SmallIcon {
@@ -4221,6 +4229,9 @@ impl Hosted for FolderHost {
     }
     fn activate(part: Part) {
         let Some(hwnd) = kit::hwnd::<FolderHost>() else { return };
+        if !kit::with::<FolderHost, _>(|h| !h.form.search_results_shown() || search::allowed(part)).unwrap_or(false) {
+            return;
+        }
         if kit::with::<FolderHost, _>(|h| h.form.is_seven()).unwrap_or(false) {
             match part {
                 Part::AddressButton => return seven_window::click(hwnd, bevel_core::folder::seven::Hit::Typed),
@@ -4232,7 +4243,9 @@ impl Hosted for FolderHost {
             }
         }
         // The menus show what Undo would take back (the list the desktop shares).
-        if matches!(part, Part::Menu(_) | Part::BackgroundMenu) {
+        if matches!(part, Part::Menu(_) | Part::BackgroundMenu)
+            && kit::with::<FolderHost, _>(|h| !h.form.search_results_shown()).unwrap_or(false)
+        {
             let undo = bevel_winkit::undo::last();
             kit::with::<FolderHost, _>(|h| h.form.undo = undo);
         }
@@ -4367,6 +4380,11 @@ impl Hosted for FolderHost {
             }
             Part::XpTask(_) => {}
             Part::DragOut => drag_out(hwnd),
+            Part::Companion(hit) => {
+                kit::update::<FolderHost>(|h| h.form.companion_activate(hit));
+                search::after(hwnd);
+            }
+            Part::CompanionAsked => search::after(hwnd),
         }
     }
     /// The place, the size and the arrangement are remembered; the reader stops.
@@ -4394,6 +4412,8 @@ impl Hosted for FolderHost {
         }
     }
     fn closing(&mut self, hwnd: HWND) {
+        self.search = search::Pending::default();
+        self.form.close_search();
         seven_pictures::forget(hwnd);
         seven_window::forget(hwnd);
         bevel_winkit::dragdrop::revoke(hwnd);
@@ -4491,6 +4511,9 @@ impl Hosted for FolderHost {
                     seven_window::dress(&mut h.form, h.shows.place());
                     h.form.seven_picture_reader(hwnd as usize, look.scale, seven_pictures::request);
                     h.form.set_xp(xp);
+                    if !xp {
+                        h.search = search::Pending::default();
+                    }
                     if h.form.era == era && dress_changed {
                         // The same era (2000's look and XP's style): the caption, the task
                         // button's picture and the address follow at once.
@@ -4551,8 +4574,9 @@ impl Hosted for FolderHost {
                     }
                 });
                 if let Some(icon) = icon {
+                    let icon = kit::with::<FolderHost, _>(|h| h.form.search_results_shown().then(|| h.form.caption_icons().0)).flatten().unwrap_or(icon);
                     kit::set_program_icons::<FolderHost>(&icon, &icon);
-                    if let Some(title) = kit::with::<FolderHost, _>(|h| wide(&h.form.title)) {
+                    if let Some(title) = kit::with::<FolderHost, _>(|h| wide(h.form.shown_title())) {
                         // SAFETY: our own window and a null-terminated title.
                         unsafe { SetWindowTextW(hwnd, title.as_ptr()) };
                     }
@@ -4799,6 +4823,20 @@ fn properties_of(targets: Vec<Target>, by_keyboard: bool) {
 
 /// Carries out a command of the menus or the keys on the current window.
 fn run(hwnd: HWND, command: Command, by_keyboard: bool) {
+    if !kit::with::<FolderHost, _>(|h| h.form.companion_allows(command)).unwrap_or(false) {
+        return;
+    }
+    // Back and Up leave a search's results first.
+    if matches!(command, Command::Back | Command::Up)
+        && kit::with::<FolderHost, _>(|h| h.form.search_results_shown()).unwrap_or(false)
+    {
+        kit::update::<FolderHost>(|h| {
+            h.search.cancel_open();
+            h.form.leave_results();
+        });
+        search::caption(hwnd);
+        return;
+    }
     // The Recycle Bin's window: its own commands, through the shell only; nothing of a file is
     // opened, cut, copied, renamed or deleted by the folder windows' own file commands there.
     if kit::with::<FolderHost, _>(|h| h.shows == Shows::RecycleBin).unwrap_or(false) {
@@ -4830,7 +4868,13 @@ fn run(hwnd: HWND, command: Command, by_keyboard: bool) {
     let selection = targets();
     let kinds: Vec<ItemKind> = selection.iter().map(|t| t.kind).collect();
     let offered = |c: D| bevel_core::desktop::item_entries(&kinds).contains(&Some(c));
-    let dir = folder();
+    // Opening a Companion command over Desktop must not resolve a possibly redirected
+    // shell folder. Only commands acting on the folder need a destination.
+    let dir = match command {
+        Command::FolderProperties
+        | Command::Shared(D::Paste | D::PasteShortcut | D::CreateShortcut | D::NewFolder | D::NewTextDocument | D::NewShortcut) => folder(),
+        _ => None,
+    };
     match command {
         Command::Close => kit::close::<FolderHost>(),
         Command::Undo => {
@@ -5152,6 +5196,8 @@ fn show_row(h: &mut FolderHost) {
 /// The tab in front goes behind as it is (its reader stops; its view, place and history stay
 /// in its slot).
 fn to_back(h: &mut FolderHost, mut form: FolderWindow) -> TabSlot {
+    h.search = search::Pending::default();
+    h.form.close_search();
     // Nothing of a moment ago may act later (the early review's finding 1): the passing
     // states go from the tab going behind and from the one coming forward (`forget_passing`).
     h.form.forget_passing();
@@ -5730,11 +5776,9 @@ fn tool(hwnd: HWND, t: Tool) {
         }
         // The browser's own buttons (`core::web`); never on a folder window's toolbar.
         Tool::Stop | Tool::Refresh | Tool::Home => return,
-        // XP's Search: what XP's Start menu's Search opens, Bevel95's Quick Search (the bar's).
+        // XP's Search: the Search Companion opens or closes in this window.
         Tool::Search => {
-            if !bevel_winkit::on_top::bar_command(bevel_core::bar_menu::BarCommand::Find.code()) {
-                log("folders: Search: no bar of this copy runs");
-            }
+            search::toggle(hwnd);
             return;
         }
     };
@@ -6353,7 +6397,8 @@ fn track_rows(hwnd: HWND, rows: Vec<menus::Row>, at: (i32, i32), above: Option<i
     let Some((_, look)) = the_look() else {
         return menu::Ended { outcome: Outcome::Cancelled, pending: None, keyboard: false, shift: false, rect: RECT::default(), layout: None };
     };
-    let can_paste = file_ops::clipboard_has_files();
+    let can_paste = kit::with::<FolderHost, _>(|h| !h.form.search_results_shown()).unwrap_or(false)
+        && file_ops::clipboard_has_files();
     let state = kit::with::<FolderHost, _>(|h| menu_state(h, can_paste));
     let Some(state) = state else {
         return menu::Ended { outcome: Outcome::Cancelled, pending: None, keyboard: false, shift: false, rect: RECT::default(), layout: None };
@@ -6408,9 +6453,11 @@ fn menu_bar(hwnd: HWND, first: usize) {
     let mut by_key = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(i32::from(windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON)) } >= 0;
     loop {
         let Some((rows, rects)) = kit::with::<FolderHost, _>(|h| {
-            let state = menu_state(h, file_ops::clipboard_has_files());
+            let state = menu_state(h, !h.form.search_results_shown() && file_ops::clipboard_has_files());
             let rects: Vec<(usize, bevel_core::fb::Rect)> = (0..h.form.titles().len()).filter_map(|i| h.form.title_rect(i).map(|r| (i, r))).collect();
-            (menus::bar_rows(&state, title), rects)
+            let mut rows = menus::bar_rows(&state, title);
+            h.form.companion_menu(&mut rows);
+            (rows, rects)
         }) else {
             return;
         };
@@ -6680,6 +6727,9 @@ unsafe fn hub_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> L
             let scale = look.scale;
             let answer = kit::scope::<FolderHost, _>(window, || {
                 kit::with::<FolderHost, _>(|h| {
+                    if h.form.search_results_shown() {
+                        return None;
+                    }
                     let v = &h.form.view;
                     if msg == WM_ICON_AT.id() {
                         let (x, y) = (scale.old((lparam & 0xFFFF) as i32), scale.old(((lparam >> 16) & 0xFFFF) as i32));
@@ -6720,6 +6770,7 @@ unsafe fn hub_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> L
         }
         WM_TIMER if wparam == TREE_TIMER => {
             tree_tick();
+            search::ticks();
             patience();
             check_front();
             FRONT_CHECKS.with(|c| c.set(c.get().saturating_sub(1)));
@@ -6896,6 +6947,9 @@ fn test_command(window: HWND, l: u64) {
     let (code, item) = ((l & 0xFFFF) as usize, (l >> 32) as u32);
     kit::scope::<FolderHost, _>(window, || {
         let ok = kit::with::<FolderHost, _>(|h| {
+            if h.form.search_results_shown() {
+                return false;
+            }
             let test_folder = is_test_folder(&h.shows);
             let v = &mut h.form.view;
             if item == 0 {
@@ -7257,7 +7311,8 @@ fn tick_needed() -> bool {
     kit::windows::<FolderHost>().into_iter().any(|hwnd| {
         kit::scope::<FolderHost, _>(hwnd, || {
             kit::with::<FolderHost, _>(|h| {
-                h.form.slow_rename_waiting() || h.form.seven_tree_pending()
+                h.form.slow_rename_waiting() || h.form.seven_tree_pending() || h.form.search_needs_tick()
+                    || h.search.busy(h.form.search_results_shown())
                     || (h.form.seven_pane_visible() && !h.reread.is_empty())
                     || (h.form.tree_shown && (h.form.tree.has_wanted() || !h.reread.is_empty() || h.settle.is_some()))
             })
@@ -8177,6 +8232,7 @@ mod tests {
             }
             let mut h = FolderHost {
                 form,
+                search: crate::search::Pending::default(),
                 id: 1,
                 shows: root.clone(),
                 stop: Arc::new(AtomicBool::new(false)),

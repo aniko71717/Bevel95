@@ -137,7 +137,12 @@ pub fn paint_status_divider(fb: &mut Framebuffer, x: i32, bar: Rect) {
 /// the column and whether descending.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_header(fb: &mut Framebuffer, font: &Font, columns: Columns, widths: &[i32], r: Rect, x0: i32, hot: Option<usize>, pressed: Option<usize>, sorted: Option<(usize, bool)>) {
-    crate::luna::within((r.x, r.y), None, || paint_bar(fb, font, columns, widths, r, x0, hot, pressed, sorted));
+    crate::luna::within((r.x, r.y), None, || paint_bar(fb, font, Some(columns), widths, r, x0, hot, pressed, sorted));
+}
+
+/// XP's Search Results list has an extra column and a different title inset.
+pub(super) fn paint_search_header(fb: &mut Framebuffer, font: &Font, widths: &[i32; 5], r: Rect, x0: i32) {
+    crate::luna::within((r.x, r.y), None, || paint_bar(fb, font, None, widths, r, x0, None, None, None));
 }
 
 /// The 1x picture of the header's background or item (all states).
@@ -146,12 +151,15 @@ pub fn picture(part: crate::luna::Part) -> crate::fb::Icon {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_bar(fb: &mut Framebuffer, font: &Font, columns: Columns, widths: &[i32], r: Rect, x0: i32, hot: Option<usize>, pressed: Option<usize>, sorted: Option<(usize, bool)>) {
+fn paint_bar(fb: &mut Framebuffer, font: &Font, columns: Option<Columns>, widths: &[i32], r: Rect, x0: i32, hot: Option<usize>, pressed: Option<usize>, sorted: Option<(usize, bool)>) {
     use crate::luna::Part;
     let mut bar = Framebuffer::new(r.w.max(0), HEADER_H, 0xFFFF_FFFF);
     crate::luna::lay_part(&mut bar, Part::HeaderBack, &picture(Part::HeaderBack), 1, 0, (0, 0, 0, 3), Rect::new(0, 0, r.w, HEADER_H));
     let item = picture(Part::HeaderItem);
-    let titles = columns.xp_titles();
+    let (titles, inset) = match columns {
+        Some(set) => (set.xp_titles(), TITLE_X),
+        None => (&["Name", "In Folder", "Size", "Type", "Date Modified"][..], 9),
+    };
     let mut x = x0 - r.x;
     for (k, &w) in widths.iter().enumerate() {
         let b = Rect::new(x, 0, w, HEADER_H);
@@ -170,10 +178,11 @@ fn paint_bar(fb: &mut Framebuffer, font: &Font, columns: Columns, widths: &[i32]
         let arrow = sorted.filter(|s| s.0 == k);
         let arrow_w = if arrow.is_some() { ARROW_GAP + 9 } else { 0 };
         let d = i32::from(state == 2);
-        let room = (w - TITLE_X - 6 - arrow_w).max(0);
+        let room = (w - inset - 6 - arrow_w).max(0);
         let text = font.elide(titles[k], room);
         let tw = font.measure(&text);
-        let tx = if columns.right_aligned(k) { b.right() - 6 - tw - arrow_w } else { b.x + TITLE_X };
+        let right = columns.map_or(k == 2, |set| set.right_aligned(k));
+        let tx = if right { b.right() - 6 - tw - arrow_w } else { b.x + inset };
         let mut part = Framebuffer::new((w - 2).max(0), HEADER_H - 4, 0);
         part.blit_part(&bar, Rect::new(b.x, 0, part.width, part.height), 0, 0);
         font.draw(&mut part, tx - b.x + d, TITLE_Y + d, &text, 0xFF00_0000);

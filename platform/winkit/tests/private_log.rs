@@ -381,6 +381,25 @@ fn a_launch_path_never_names_its_target() {
     assert!(found.is_empty(), "path_kind in a launch path (use log::target_kind):\n{}", found.join("\n"));
 }
 
+/// XP's Search Companion holds what a person typed and what was found on their disk, under many
+/// names: its files log nothing at all.
+#[test]
+fn the_search_companion_logs_nothing() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = vec![root.join("programs/folders/src/search.rs"), root.join("core/src/folder/companion_window.rs")];
+    rust_files(&root.join("core/src/folder/companion"), &mut files);
+    assert!(files.len() >= 8, "the companion's files were found ({})", files.len());
+    for file in &files {
+        let source = fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        // (Their tests, at the end of a file, may print what they measured on made-up files.)
+        let source = source.split("#[cfg(test)]\nmod ").next().unwrap_or("");
+        assert_eq!(log_calls(source), [], "{}", file.display());
+        for print in ["println!", "dbg!", "OutputDebugString"] {
+            assert!(!source.contains(print), "{}: {print}", file.display());
+        }
+    }
+}
+
 #[test]
 fn the_reader_finds_calls_and_their_arguments() {
     let calls = log_calls("fn log(text: &str) {}\n    log(&format!(\"Run: {text}\", f(x)));\n    catalog(1);\n");
