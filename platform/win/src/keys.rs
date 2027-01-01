@@ -1,7 +1,8 @@
 //! The Windows key and Ctrl+Esc open our Start menu instead of Windows' own, while our bar
 //! is showing. Combinations (Win+R, ...) keep working. Win+E opens Bevel95's own Windows Explorer
 //! on My Computer in the looks that have Bevel95's folder windows, unless `win_e = windows`
-//! (`decide_e`, 2026-12-09); Shift+Win+E is always Windows' own. Win+1 ... Win+0 act on the bar's
+//! (`decide_e`, 2026-12-09); Shift+Win+E opens Windows' own File Explorer in every look: taken too,
+//! as Windows has no such key, and started by the bar (2026-12-31). Win+1 ... Win+0 act on the bar's
 //! slots, buttons or Quick Launch icons in every look (`bevel_core::win_number`, GitHub issue 78).
 //!
 //! A low-level keyboard hook watches the keys. When the Windows key is pressed and released
@@ -51,7 +52,8 @@ const WM_RELEASE_WIN: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP 
 /// sees "Windows key + something" and keeps its own Start menu shut at the Win release).
 const WM_MASK: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 /// Posted to the bar: Windows key + E was taken (2026-12-09): Bevel95's own Windows Explorer opens
-/// on My Computer. The hook only posts it; the bar starts the folder program. Registered by name.
+/// on My Computer; with wParam 1 (Shift held) Windows' own File Explorer. The hook only posts it; the
+/// bar starts the program. Registered by name.
 pub static WM_EXPLORE: crate::util::Private = crate::util::Private::new("Bevel95.Bar.Explore");
 /// Win+E is Bevel95's: the setting `win_e = classic` and the look has Bevel95's own folder windows
 /// (the classic looks; XP with its own folder windows). Kept up to date by the bar (`set_explore`).
@@ -191,7 +193,7 @@ pub fn set_explore(on: bool) {
 pub struct EPress {
     /// Our bar is showing (`set_active`).
     pub active: bool,
-    /// Win+E is Bevel95's now (`set_explore`).
+    /// Win+E without Shift is Bevel95's now (`set_explore`).
     pub explore: bool,
     /// Sent by a program, not typed.
     pub injected: bool,
@@ -216,8 +218,8 @@ pub struct EPress {
 pub enum EDecision {
     /// Windows and the program in front get it untouched.
     Pass,
-    /// Bevel95's: a fresh press with the Windows key held, nothing else held. Swallowed, the mask
-    /// key sent, the bar told (`WM_EXPLORE`).
+    /// Bevel95's: a fresh press with the Windows key held, alone or with Shift. Swallowed, the mask
+    /// key sent, the bar told (`WM_EXPLORE`, `WM_RUN`, with Shift or not).
     Take,
     /// The repeat or the release of a taken press: swallowed, nothing else.
     Swallow,
@@ -228,8 +230,10 @@ pub enum EDecision {
 
 /// Win+E (2026-12-09, repaired after the review of e1b1c96): taken only while the bar shows, the
 /// setting allows it and the look has Bevel95's own folder windows, for a typed (not injected),
-/// fresh (E up before it) press of E with a Windows key really held and neither Ctrl, Alt nor Shift
-/// (Shift+Win+E is Windows' own File Explorer). A taken press keeps its release and its repeats while
+/// fresh (E up before it) press of E with a Windows key really held and neither Ctrl nor Alt. With
+/// Shift it is taken in every look whatever the setting: the bar opens Windows' own File Explorer
+/// (passed through, as until 2026-12-31, it did nothing: Windows has no Shift+Win+E). A taken press
+/// keeps its release and its repeats while
 /// the Windows key is held; a taken mark met by a press without a Windows key held (or with E already
 /// down for Windows) is stale. (Repeats of a taken E after the Windows key was let go are typed:
 /// they cannot be told from a fresh press.)
@@ -241,7 +245,7 @@ pub fn decide_e(e: EPress) -> EDecision {
             (false, false) => EDecision::Stale,
         };
     }
-    if e.up || e.injected || e.e_was_down || !e.active || !e.explore || !e.win || e.ctrl || e.alt || e.shift {
+    if e.up || e.injected || e.e_was_down || !e.active || !(e.explore || e.shift) || !e.win || e.ctrl || e.alt {
         return EDecision::Pass;
     }
     EDecision::Take
@@ -254,7 +258,7 @@ fn decide_r(press: EPress) -> EDecision {
     if press.injected {
         return EDecision::Pass;
     }
-    decide_e(EPress { explore: true, shift: false, ..press })
+    decide_e(EPress { explore: true, ..press })
 }
 
 /// One key event for SendInput.
@@ -340,8 +344,8 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
                     // SAFETY: a message to this thread's own queue, and one to our own bar window.
                     unsafe {
                         PostThreadMessageW(GetCurrentThreadId(), WM_MASK, 0, 0);
-                        let (message, arg) = if run { (WM_RUN.id(), usize::from(press.shift)) } else { (WM_EXPLORE.id(), 0) };
-                        PostMessageW(BAR.load(Ordering::SeqCst) as HWND, message, arg, 0);
+                        let message = if run { WM_RUN.id() } else { WM_EXPLORE.id() };
+                        PostMessageW(BAR.load(Ordering::SeqCst) as HWND, message, usize::from(press.shift), 0);
                     }
                     return 1;
                 }
@@ -482,18 +486,45 @@ mod tests {
         assert_eq!(decide_r(EPress { win: false, ..held }), EDecision::Stale);
     }
 
-    /// Win+E (2026-12-09): every combination of Ctrl, Alt and Shift; only the plain chord is taken.
+    /// Win+E (2026-12-09): every combination of Ctrl, Alt and Shift; only the plain chord and the one
+    /// with Shift are taken, the plain one only where Win+E is Bevel95's, Shift's everywhere.
     #[test]
-    fn only_the_plain_chord_is_taken() {
-        for bits in 0..8u8 {
-            let (ctrl, alt, shift) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
-            let want = if bits == 0 { EDecision::Take } else { EDecision::Pass };
-            assert_eq!(decide_e(EPress { ctrl, alt, shift, ..win_e() }), want, "ctrl {ctrl} alt {alt} shift {shift}");
+    fn only_the_plain_chord_and_shifts_are_taken() {
+        for explore in [true, false] {
+            for bits in 0..8u8 {
+                let (ctrl, alt, shift) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+                let want = if !ctrl && !alt && (explore || shift) { EDecision::Take } else { EDecision::Pass };
+                let press = EPress { explore, ctrl, alt, shift, ..win_e() };
+                assert_eq!(decide_e(press), want, "explore {explore} ctrl {ctrl} alt {alt} shift {shift}");
+            }
         }
-        // Shift+Win+E in particular: Windows' own File Explorer.
-        assert_eq!(decide_e(EPress { shift: true, ..win_e() }), EDecision::Pass);
         // E without the Windows key is typing.
         assert_eq!(decide_e(EPress { win: false, ..win_e() }), EDecision::Pass);
+    }
+
+    /// Shift+Win+E (2026-12-31: passed through it did nothing, Windows has no such key): under Win+E's
+    /// own conditions, with its repeats and its release, whether Shift or the Windows key is let go
+    /// first; a capital E is typing.
+    #[test]
+    fn shift_is_taken_under_the_plain_chords_conditions() {
+        for explore in [true, false] {
+            let s = EPress { explore, shift: true, ..win_e() };
+            assert_eq!(decide_e(s), EDecision::Take);
+            for pass in [
+                EPress { active: false, ..s }, EPress { win: false, ..s }, EPress { injected: true, ..s },
+                EPress { e_was_down: true, ..s }, EPress { up: true, ..s },
+            ] {
+                assert_eq!(decide_e(pass), EDecision::Pass, "{pass:?}");
+            }
+            let held = EPress { taken: true, ..s };
+            for swallowed in [
+                held, EPress { shift: false, ..held }, EPress { up: true, ..held }, EPress { up: true, shift: false, ..held },
+                EPress { up: true, win: false, ..held }, EPress { up: true, active: false, ..held },
+            ] {
+                assert_eq!(decide_e(swallowed), EDecision::Swallow, "{swallowed:?}");
+            }
+            assert_eq!(decide_e(EPress { win: false, ..held }), EDecision::Stale, "a capital E after a lost release");
+        }
     }
 
     /// A taken press keeps its release whatever is held by then (the Windows key let go first, the
