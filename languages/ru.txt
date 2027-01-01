@@ -299,3 +299,17 @@ Create &Shortcut = Создать &ярлык
 Rena&me = Переи&меновать
 Rename = Переименовать
 &New name: = &Новое имя:
+
+# Hidden notification icons
+Hidden icons = Скрытые значки
+Left click = Щелчок левой кнопкой
+Right click = Щелчок правой кнопкой
+Show on the taskbar = Показывать на панели задач
+(not running) = (не запущена)
+Unknown program = Неизвестная программа
+No other program shows an icon now. = Другие программы сейчас не показывают значков.
+Windows cannot identify these icons. = Windows не может определить эти значки.
+&Apply = &Применить
+
+# Notification area save error
+Could not save the icon settings. The previous file was kept. = Не удалось сохранить параметры значков. Прежний файл оставлен без изменений.

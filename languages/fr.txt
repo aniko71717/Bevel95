@@ -299,3 +299,17 @@ Create &Shortcut = Créer un &raccourci
 Rena&me = Reno&mmer
 Rename = Renommer
 &New name: = &Nouveau nom :
+
+# Hidden notification icons
+Hidden icons = Icônes cachées
+Left click = Clic gauche
+Right click = Clic droit
+Show on the taskbar = Afficher dans la barre des tâches
+(not running) = (arrêté)
+Unknown program = Programme inconnu
+No other program shows an icon now. = Aucun autre programme n'affiche d'icône.
+Windows cannot identify these icons. = Windows ne peut pas identifier ces icônes.
+&Apply = A&ppliquer
+
+# Notification area save error
+Could not save the icon settings. The previous file was kept. = Impossible d'enregistrer les paramètres des icônes. Le fichier précédent a été conservé.

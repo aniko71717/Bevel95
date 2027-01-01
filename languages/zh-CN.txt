@@ -298,3 +298,17 @@ Create &Shortcut = 创建快捷方式(&S)
 Rena&me = 重命名(&M)
 Rename = 重命名
 &New name: = 新名称(&N):
+
+# Hidden notification icons
+Hidden icons = 隐藏的图标
+Left click = 单击左键
+Right click = 单击右键
+Show on the taskbar = 在任务栏上显示
+(not running) = (未运行)
+Unknown program = 未知程序
+No other program shows an icon now. = 目前没有其他程序显示图标。
+Windows cannot identify these icons. = Windows 无法识别这些图标。
+&Apply = 应用(&A)
+
+# Notification area save error
+Could not save the icon settings. The previous file was kept. = 无法保存图标设置。已保留原来的文件。

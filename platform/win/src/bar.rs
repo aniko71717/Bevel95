@@ -5755,62 +5755,35 @@ fn paint_bar(bar: HWND) {
         crate::seven_store::want_sized(crate::seven_store::Asker::Larger, &app.larger_wanted.list);
         app.tray_larger = larger_found;
         let all_keys: Vec<tray::Key> = own.iter().map(|(key, _)| *key).chain(icons.iter().map(tray::TrayIcon::key)).collect();
-        // Which icons are hidden (GitHub issue 13): each other program's icon by the person's
-        // choice (`tray_choice`) and the look's own rule. Bevel95's own speaker, network and
-        // battery, and Windows' volume icon drawn as the speaker, always show. In the 95, 98 and
-        // 2000 looks a hidden icon is simply not drawn and takes no room; under the 7 style it goes
-        // into the box the arrow opens (by default every program's icon, as a fresh Windows 7).
-        // Under the XP style an icon left to the rule hides once it has been inactive for
-        // `XP_INACTIVE_AFTER_MS` (no click, no new picture or tooltip; PROVISIONAL) while Hide
-        // inactive icons is ticked, behind the round arrow at the area's left; a click on the arrow
-        // opens the area out to show them all, and it closes again `XP_OPEN_FOR_MS` after the
-        // pointer was last over it, or at a second click.
+        // Filter only the drawings. Windows still receives every notification, and the
+        // existing list (including each icon's arrival order and latest picture) stays intact.
+        use bevel_core::notify_icons::area;
+        use bevel_core::tray_choice::{Rule, XP_INACTIVE_AFTER_MS};
         let seven = app.bar_style == theme::BarStyle::Seven;
-        // Icons dragged Windows 7's own way (their order, Bevel95's own and the volume icon in the
-        // box): under Aero only; Windows 7 Basic as before Aero came.
         let dragged_way = seven && crate::aero_only::icons_dragged(app.aero_glass());
-        // (Vista hides behind its arrow as XP does, 2026-12-09)
         let xp_style = matches!(app.bar_style, theme::BarStyle::Xp | theme::BarStyle::Vista);
-        let rule = app.tray_rule();
+        let rule = app.tray_rule().unwrap_or(Rule::Classic);
         let now = Instant::now();
-        let inactive_after = Duration::from_millis(bevel_core::tray_choice::XP_INACTIVE_AFTER_MS);
+        let inactive_after = Duration::from_millis(XP_INACTIVE_AFTER_MS);
         let mut wake: Option<Instant> = None;
-        let hides: Vec<bool> = (0..all_keys.len())
-            .map(|i| {
-                // Under Aero Bevel95's own icons and Windows' volume icon go into the box only when
-                // dragged there (Windows 7's system icons: shown by default); elsewhere they always show.
-                let Some(icon) = i.checked_sub(own.len()).map(|k| &icons[k]) else {
-                    return dragged_way && crate::tray_choice::own_choice(all_keys[i]).0 == bevel_core::tray_choice::Choice::Hide;
-                };
-                if icon.is_volume() {
-                    return dragged_way && crate::tray_choice::choice_of(icon) == Some(bevel_core::tray_choice::Choice::Hide);
-                }
-                let Some(rule) = rule else { return false };
-                // An icon that cannot be chosen (Windows does not say whose it is) always shows.
-                let Some(choice) = crate::tray_choice::choice_of(icon) else { return false };
-                let goes = tray::active_since(icon.key()) + inactive_after;
-                let hides = rule.hides(choice, now >= goes);
-                // An icon that will go inactive later: the bar looks again then.
-                if !hides && rule.hides(choice, true) {
+        let items: Vec<_> = all_keys.iter().enumerate().map(|(i, &key)| {
+            let Some(icon) = i.checked_sub(own.len()).map(|k| &icons[k]) else {
+                let (choice, order) = crate::tray_choice::own_choice(key);
+                return area::Item { system: true, choice: Some(choice), inactive: false, order: order.filter(|_| dragged_way) };
+            };
+            let choice = crate::tray_choice::choice_of(icon);
+            let order = if dragged_way { crate::tray_choice::order_of(icon) } else { None };
+            let mut item = area::Item { choice, system: icon.is_volume(), inactive: false, order };
+            if xp_style && !item.hidden(rule) && (area::Item { inactive: true, ..item }).hidden(rule) {
+                let goes = tray::active_since(key) + inactive_after;
+                item.inactive = now >= goes;
+                if !item.inactive {
                     wake = Some(wake.map_or(goes, |w| w.min(goes)));
                 }
-                hides
-            })
-            .collect();
-        let (mut on_bar, mut hidden): (Vec<usize>, Vec<usize>) = (0..all_keys.len()).partition(|&i| !hides[i]);
-        // Under Aero the icons stand in the order they were dragged into
-        // (`tray_choice::order_of`; the others after, as they came, Bevel95's own first).
-        if dragged_way {
-            let place = |i: &usize| {
-                let at = match i.checked_sub(own.len()) {
-                    Some(k) => crate::tray_choice::order_of(&icons[k]),
-                    None => crate::tray_choice::own_choice(all_keys[*i]).1,
-                };
-                at.unwrap_or(usize::MAX)
-            };
-            on_bar.sort_by_key(place);
-            hidden.sort_by_key(place);
-        }
+            }
+            item
+        }).collect();
+        let (mut on_bar, hidden) = area::places(&items, rule, false);
         app.tray_hidden_by_rule.clear();
         app.tray_hidden_by_rule.extend(hidden.iter().map(|&i| all_keys[i]));
         if hidden.len() != app.tray_hidden_count {
@@ -5861,9 +5834,9 @@ fn paint_bar(bar: HWND) {
             clock_widest: app.clock_widest.clone(),
             // The battery's percentage beside its icon (Bevel95's own option): only with the
             // icon and while Windows knows the percentage.
-            tray_number: own
+            tray_number: on_bar
                 .iter()
-                .position(|(key, _)| *key == POWER_KEY)
+                .position(|&i| all_keys[i] == POWER_KEY)
                 .filter(|_| app.battery_percent)
                 .and_then(|i| Some((i, bevel_core::status::percent_text(&app.power)?))),
             row: app.task_row,
@@ -6118,7 +6091,8 @@ fn paint_bar(bar: HWND) {
         let (s, x0, y0) = (bar_scale, app.placed.left, app.placed.top);
         let on_screen = |r: Rect| RECT { left: x0 + s.at(r.x), top: y0 + s.at(r.y), right: x0 + s.at(r.right()), bottom: y0 + s.at(r.bottom()) };
         // (A hidden icon at the arrow; while its box is open, in the box: `tray::place_of`.)
-        let rects = layout.tray_places(&app.theme, s, (x0, y0), &app.tray_keys, &app.tray_hidden);
+        let tucked = if app.bar_style == theme::BarStyle::Classic { &app.tray_hidden_by_rule } else { &app.tray_hidden };
+        let rects = layout.tray_places(&app.theme, s, (x0, y0), &app.tray_keys, tucked);
         let well = on_screen(layout.well);
         let moved = app.stand_in.is_none_or(|(b, w)| !same_rect(&b, &app.placed) || !same_rect(&w, &well));
         if moved {
@@ -6207,8 +6181,15 @@ pub fn seven_flyout_anchor(volume: bool) -> Option<(bevel_core::seven::Dpi, Scal
         if app.bar_style != theme::BarStyle::Seven {
             return None;
         }
-        let i = app.tray_keys.iter().position(|&k| if volume { tray::is_volume(k) } else { k == NETWORK_KEY })?;
-        let r = *app.layout.as_ref()?.tray.get(i)?;
+        let matches = |&k: &tray::Key| if volume { tray::is_volume(k) } else { k == NETWORK_KEY };
+        let layout = app.layout.as_ref()?;
+        let r = if let Some(i) = app.tray_keys.iter().position(matches) {
+            *layout.tray.get(i)?
+        } else if app.tray_hidden.iter().any(matches) {
+            layout.tray_arrow?
+        } else {
+            return None;
+        };
         let centre = app.placed.left + app.bar_scale().at(r.x + (r.w - 1) / 2);
         let m = app.monitor;
         Some((bevel_core::seven::Dpi::P100, app.bar_scale(), centre, app.bar_top_on_screen(), Rect::new(m.left, m.top, rect_w(&m), rect_h(&m))))
@@ -6230,6 +6211,37 @@ pub fn tray_on_screen() -> Option<TrayOnScreen> {
         Some((on_screen(l.well), l.tray_arrow.map(on_screen), app.tray_keys.iter().zip(&l.tray).map(|(k, r)| (*k, on_screen(*r))).collect()))
     })
     .flatten()
+}
+
+impl App {
+    pub fn hidden_in_classic(&self) -> &[tray::Key] {
+        if self.bar_style == theme::BarStyle::Classic { &self.tray_hidden_by_rule } else { &[] }
+    }
+}
+
+/// Take a snapshot when the list opens. Neither the tip nor the picture is saved to disk.
+pub fn own_indicators() -> Vec<(tray::Key, Icon, String)> {
+    with_app(|app| {
+        app.own_pictures.iter().map(|(key, picture)| {
+            let tip = match *key {
+                NETWORK_KEY => bevel_core::status::network_tooltip(app.era, &app.network),
+                POWER_KEY => bevel_core::status::power_tooltip(app.era, &app.power),
+                _ => bevel_core::language::tr("Volume").to_string(),
+            };
+            (*key, picture.downscaled(16), tip)
+        }).collect()
+    }).unwrap_or_default()
+}
+
+/// An action in the classic Hidden icons menu. Recheck after closing the menus:
+/// while they were open the program may have removed, replaced or hidden its icon.
+pub fn hidden_click(target: crate::notify_window::Target, button: tray::Button) {
+    if !target.still_hidden() || own_click(target.key, button) {
+        return;
+    }
+    let at = cursor();
+    tray::mouse_down(target.key, button, at);
+    tray::mouse_up(target.key, button, at);
 }
 
 /// The picture the bar draws for Bevel95's own icon or Windows' volume icon `key` (`None` for

@@ -8,13 +8,13 @@
 //! inactive icons", ticked by default); a fresh Windows 7 put every program's icon into the box its
 //! arrow opens.
 //!
-//! An icon is known by what it is, never by where it is: its GUID where the program gave one, else
-//! its program's file (in a normal form that survives an update: `program_key`) and its number;
-//! not its place or its tooltip (`Identity`). The list is kept in `FILE` in the data folder,
+//! A program's file (in a normal form that survives an update: `program_key`) and, within it,
+//! the icon's GUID or, without one, its number identify the icon (`Identity`). Neither its place
+//! nor its tooltip is part of this key. The list is kept in `FILE` in the data folder,
 //! written whole and never replaced unread (the platform's `state_file`); it holds the names of
 //! the person's programs, so nothing of it is ever logged.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The state file's name in Bevel95's data folder.
 pub const FILE: &str = "notification-icons.txt";
@@ -23,6 +23,8 @@ pub const HEADER: &str = "Bevel95 notification icons 1";
 /// A file larger than this is not read at all: treated as one that cannot be read (kept as it is,
 /// never written, nothing hidden). A line is about 100 to 300 bytes: room for thousands of icons.
 pub const MAX_FILE_BYTES: u64 = 1 << 20;
+/// Separate limits for choices and positions. The byte limit also applies to the whole file.
+pub const MAX_ENTRIES: usize = 4096;
 
 /// Under the XP style, an icon counts as inactive once it has had no click and no change of its
 /// picture or tooltip for this long (PROVISIONAL: XP's own time was not measured; Microsoft's
@@ -63,17 +65,16 @@ pub enum IconId {
     Number(u32),
 }
 
-/// What an icon is. An icon with a GUID is that GUID, whatever program shows it (a GUID is made to
-/// be one of a kind in the world; Windows itself knows such an icon by it): so it stays the same
-/// icon across updates and moves, and can be chosen even when Windows will not say whose it is.
-/// An icon without one is its program's file, in `program_key`'s normal form, and its number.
+/// Per program, a GUID takes precedence over the icon's number. Two programs using the same
+/// GUID must not inherit each other's choices. A legacy GUID with no known program keeps its
+/// own entry, but is never a wildcard.
 /// Two identities are equal when their `key` and `id` are; `program` is only the path last seen
 /// (for the program's name and picture, and the file).
 #[derive(Clone, Debug)]
 pub struct Identity {
     /// The program's full path as Windows gave it last ("" when it would not say).
     pub program: String,
-    /// `program_key(program)`, or "" for an icon with a GUID.
+    /// `program_key(program)`, including for icons with a GUID.
     key: String,
     pub id: IconId,
 }
@@ -97,19 +98,19 @@ impl Identity {
     /// The identity of an icon of `program` with `guid` (all zeros: none) and `number`.
     pub fn new(program: &str, guid: [u8; 16], number: u32) -> Identity {
         let program = program.trim().to_string();
-        let (id, key) = if guid == [0; 16] { (IconId::Number(number), program_key(&program)) } else { (IconId::Guid(guid), String::new()) };
+        let id = if guid == [0; 16] { IconId::Number(number) } else { IconId::Guid(guid) };
+        let key = program_key(&program);
         Identity { program, key, id }
     }
 
-    /// The program's part of the identity: `program_key` of its path, "" for an icon with a GUID.
+    /// The program's part of the identity: `program_key` of its path.
     pub fn key(&self) -> &str {
         &self.key
     }
 
-    /// Whether an icon of `program` with `guid` and `number` could be chosen: one with a GUID
-    /// always, one without only when Windows said whose it is.
-    pub fn possible(program: &str, guid: [u8; 16]) -> bool {
-        guid != [0; 16] || !program.trim().is_empty()
+    /// Without the program's file, even a GUID alone cannot establish a match.
+    pub fn possible(program: &str, _guid: [u8; 16]) -> bool {
+        !program.trim().is_empty()
     }
 
     /// One of Bevel95's own icons (its network's, its battery's: `n`) as Windows 7's dragging keeps
@@ -215,6 +216,9 @@ pub fn guid_text(g: &[u8; 16]) -> String {
 
 /// `guid_text` read back.
 pub fn parse_guid(text: &str) -> Option<[u8; 16]> {
+    if ![8, 13, 18, 23].iter().all(|&i| text.as_bytes().get(i) == Some(&b'-')) {
+        return None;
+    }
     let hex: String = text.chars().filter(|&c| c != '-').collect();
     if hex.len() != 32 || text.len() != 36 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -242,54 +246,64 @@ fn clean(text: &str) -> String {
 }
 
 impl Choices {
-    /// Reads the file's text. `None`: a text that is not Bevel95's list (no header): it is kept as
-    /// it is and never written over. An empty text is an empty list. Lines it does not know are
-    /// skipped; of two lines for one icon the later one counts. Lines written before identities
-    /// had a normal form (the first build of 2026-12-04) hold a full path and are read the same
-    /// way: their key is worked out from it here.
+    /// A malformed, newer or oversized file must not turn into a partial list on the next save.
+    /// Existing rows hold full paths. Compute the key here so they survive program updates.
     pub fn parse(text: &str) -> Option<Choices> {
+        if text.len() as u64 > MAX_FILE_BYTES {
+            return None;
+        }
+        if text.trim().is_empty() {
+            return Some(Choices::default());
+        }
         let mut lines = text.lines();
-        match lines.next().map(str::trim) {
-            None | Some("") if text.trim().is_empty() => return Some(Choices::default()),
-            Some(HEADER) => {}
-            _ => return None,
+        if lines.next()?.trim() != HEADER {
+            return None;
         }
         let mut list = Choices::default();
-        for line in lines {
+        let mut ordered = HashSet::new();
+        for line in lines.filter(|line| !line.trim().is_empty()) {
             let mut f = line.split('\t');
-            let (Some(word), Some(id), Some(program)) = (f.next(), f.next(), f.next()) else { continue };
-            let name = f.next().unwrap_or("").to_string();
-            let choice = match word {
-                "show" => Some(Choice::Show),
-                "hide" => Some(Choice::Hide),
-                "order" => None,
-                _ => continue,
-            };
-            let id = if let Some(g) = id.strip_prefix("guid:") {
-                match parse_guid(g) {
-                    Some(g) => IconId::Guid(g),
-                    None => continue,
+            let (word, id, program) = (f.next()?, f.next()?, f.next()?);
+            let name = f.next().unwrap_or("");
+            if f.next().is_some() {
+                return None;
+            }
+            let who = if let Some(g) = id.strip_prefix("guid:") {
+                let guid = parse_guid(g)?;
+                if guid == [0; 16] {
+                    return None;
                 }
-            } else if let Some(n) = id.strip_prefix("id:") {
-                match n.parse() {
-                    Ok(n) => IconId::Number(n),
-                    Err(_) => continue,
-                }
+                Identity::new(program, guid, 0)
             } else {
-                continue;
+                let n = id.strip_prefix("id:")?.parse().ok()?;
+                if program.trim().is_empty() { Identity::own(n) } else { Identity::new(program, [0; 16], n) }
             };
-            let who = match id {
-                IconId::Guid(g) => Identity::new(program, g, 0),
-                IconId::Number(n) if !program.trim().is_empty() => Identity::new(program, [0; 16], n),
-                IconId::Number(n) => Identity::own(n),
-            };
-            match choice {
-                Some(choice) => list.put(Entry { who, choice, name }),
-                None if !list.order.contains(&who) => list.order.push(who),
-                None => {}
+            match word {
+                "show" | "hide" => {
+                    let choice = if word == "show" { Choice::Show } else { Choice::Hide };
+                    list.put(Entry { who, choice, name: name.to_string() });
+                }
+                "order" if name.is_empty() => {
+                    if ordered.insert(who.clone()) {
+                        list.order.push(who);
+                    }
+                }
+                _ => return None,
+            }
+            if list.len() > MAX_ENTRIES || list.order.len() > MAX_ENTRIES {
+                return None;
             }
         }
         Some(list)
+    }
+
+    /// A save must produce a file that can be read in full next time. No partial batch.
+    pub fn bounded_text(&self) -> Option<String> {
+        if self.len() > MAX_ENTRIES || self.order.len() > MAX_ENTRIES {
+            return None;
+        }
+        let text = self.text();
+        (text.len() as u64 <= MAX_FILE_BYTES).then_some(text)
     }
 
     /// The remembered choices, in the order they were first made.
@@ -351,8 +365,14 @@ impl Choices {
     /// The order the icons now take (an icon was dragged): `shown` as they are now, those
     /// remembered and not among them after, as they were.
     pub fn set_order(&mut self, shown: &[Identity]) {
-        let rest = self.order.iter().filter(|w| !shown.contains(w)).cloned();
-        self.order = shown.iter().cloned().chain(rest).collect();
+        let mut seen = HashSet::new();
+        let mut order = Vec::new();
+        for who in shown.iter().chain(&self.order) {
+            if seen.insert(who) {
+                order.push(who.clone());
+            }
+        }
+        self.order = order;
     }
 
     /// The choice for an icon (`Default` when the list does not name it).
@@ -384,8 +404,8 @@ impl Choices {
 
     /// The remembered icons that are not among `present` (their program is not running now).
     pub fn past<'a>(&'a self, present: &'a [Identity]) -> impl Iterator<Item = &'a Entry> + 'a {
-        let present: std::collections::HashSet<&Identity> = present.iter().collect();
-        self.entries.iter().filter(move |e| !present.contains(&e.who) && !e.who.is_own())
+        let present: HashSet<&Identity> = present.iter().collect();
+        self.entries.iter().filter(move |e| !e.who.key().is_empty() && !present.contains(&e.who))
     }
 
     /// Before the list is shown or saved: a remembered icon now `present` takes the path its
@@ -513,10 +533,30 @@ mod tests {
         // Back to the rule: the line goes.
         c.set(&a, "Chat", Choice::Default);
         assert_eq!(c.len(), 1);
-        // A GUID is the icon whatever program Windows names, none included.
-        assert_eq!(c.choice(&Identity::new("", GUID, 1)), Choice::Show);
-        assert_eq!(c.choice(&Identity::new(r"C:\Other\other.exe", GUID, 1)), Choice::Show);
-        assert!(Identity::possible("", GUID) && !Identity::possible("  ", [0; 16]));
+        assert_eq!(c.choice(&Identity::new("", GUID, 1)), Choice::Default);
+        assert_eq!(c.choice(&Identity::new(r"D:\Home\Other\other.exe", GUID, 1)), Choice::Default);
+        assert!(!Identity::possible("", GUID) && !Identity::possible("  ", [0; 16]));
+    }
+
+    #[test]
+    fn guids_are_scoped_to_the_file_for_choices_and_positions_including_old_rows() {
+        let first = Identity::new(r"D:\Home\A\app-2.0\chat.exe", GUID, 2);
+        let second = Identity::new(r"D:\Home\B\chat.exe", GUID, 2);
+        let guid = guid_text(&GUID);
+        let text = format!("{HEADER}\nhide\tguid:{guid}\tD:\\Home\\A\\app-1.0\\chat.exe\tChat\nshow\tguid:{guid}\t\tOlder\n");
+        let mut list = Choices::parse(&text).unwrap();
+        assert_eq!(list.choice(&first), Choice::Hide);
+        assert_eq!(list.choice(&second), Choice::Default);
+        assert_eq!(list.past(std::slice::from_ref(&first)).count(), 0, "no nameless legacy rows in Past Items");
+        list.set(&second, "Second", Choice::Show);
+        list.set_order(&[second.clone(), first.clone(), second.clone()]);
+        let copy = Choices::parse(&list.text()).unwrap();
+        assert_eq!(copy.len(), 3, "legacy row without a program is still kept");
+        assert_eq!(copy.choice(&first), Choice::Hide);
+        assert_eq!(copy.choice(&second), Choice::Show);
+        assert_eq!(copy.order_of(first.key(), first.id), Some(1));
+        assert_eq!(copy.order_of(second.key(), second.id), Some(0));
+        assert_eq!(copy.order.len(), 2);
     }
 
     #[test]
@@ -583,16 +623,35 @@ mod tests {
         // The review's case: many lines of number 1 with different paths (each compared with every
         // earlier one before: billions of comparisons).
         let mut text = format!("{HEADER}\n");
-        for k in 0..50_000 {
+        for k in 0..MAX_ENTRIES {
             text.push_str(&format!("hide\tid:1\tC:\\P{k}\\p.exe\tP\n"));
         }
         text.push_str("show\tid:1\tC:\\P7\\p.exe\tP\n");
         let started = std::time::Instant::now();
         let c = Choices::parse(&text).unwrap();
         assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
-        assert_eq!(c.len(), 50_000);
+        assert_eq!(c.len(), MAX_ENTRIES);
         assert_eq!(c.choice(&Identity::new(r"c:\p7\P.EXE", [0; 16], 1)), Choice::Show, "the later line counts");
         assert_eq!(c.choice_by(r"c:\p9\p.exe", IconId::Number(1)), Choice::Hide);
+    }
+
+    #[test]
+    fn neither_choices_nor_order_can_outgrow_the_next_read() {
+        let mut c = Choices::default();
+        let all: Vec<_> = (0..=MAX_ENTRIES as u32).map(Identity::own).collect();
+        for who in &all[..MAX_ENTRIES] {
+            c.set(who, "", Choice::Hide);
+        }
+        c.set_order(&all[..MAX_ENTRIES]);
+        assert_eq!(Choices::parse(&c.bounded_text().unwrap()).unwrap(), c);
+        c.set(&all[MAX_ENTRIES], "", Choice::Show);
+        assert!(c.bounded_text().is_none() && Choices::parse(&c.text()).is_none());
+        c.restore_defaults();
+        c.set_order(&all);
+        assert!(c.bounded_text().is_none() && Choices::parse(&c.text()).is_none());
+        let mut c = Choices::default();
+        c.set(&all[0], &"x".repeat(MAX_FILE_BYTES as usize), Choice::Hide);
+        assert!(c.bounded_text().is_none() && Choices::parse(&c.text()).is_none());
     }
 
     #[test]
@@ -607,7 +666,7 @@ mod tests {
         assert_eq!(back.choice(&Identity::new(r"C:\B\b.exe", GUID, 9)), Choice::Show);
         assert_eq!(back.entries()[0].name, "A program", "a tab in a name becomes a space");
         assert_eq!(Choices::parse("").unwrap(), Choices::default());
-        assert_eq!(Choices::parse(&format!("{HEADER}\r\nhide\tid:x\tC:\\a.exe\tA\r\nodd line\r\n")).unwrap(), Choices::default());
+        assert!(Choices::parse(&format!("{HEADER}\r\nhide\tid:x\tD:\\Home\\a.exe\tA\r\nodd line\r\n")).is_none());
     }
 
     /// Windows 7's order of dragged icons is kept and read back; a choice for one of them changes

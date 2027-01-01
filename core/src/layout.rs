@@ -77,15 +77,23 @@ impl BarLayout {
     /// bar's corner at `corner` (screen pixels), drawn at `scale`; `on_bar` the icons on the bar in
     /// `tray`'s order, each in its slot; `hidden` those behind the arrow, all of them at the arrow, as
     /// Windows' own taskbar answers for its closed panel (measured on Windows 11, 2026-12-24: every
-    /// hidden icon the button's place). An icon in neither list has no place.
+    /// hidden icon the button's place). In the classic looks, which have no arrow, use a narrow
+    /// strip at the left of the well, or the last pixels of the bar if even the clock is off.
+    /// An icon in neither list (including one hidden by its program) has no place.
     pub fn tray_places<K: Copy>(&self, theme: &Theme, scale: crate::scale::Scale, corner: (i32, i32), on_bar: &[K], hidden: &[K]) -> Vec<(K, Rect)> {
         let on_screen = |r: Rect| {
             let r = scale.rect(r);
             Rect::new(corner.0 + r.x, corner.1 + r.y, r.w, r.h)
         };
         let shown = on_bar.iter().enumerate().filter_map(|(i, &k)| Some((k, on_screen(self.tray_slot(theme, i)?))));
-        let arrow = self.tray_arrow.map(on_screen);
-        shown.chain(hidden.iter().filter_map(|&k| Some((k, arrow?)))).collect()
+        let anchor = self.tray_arrow.or_else(|| {
+            (theme.bar_style == crate::theme::BarStyle::Classic).then(|| {
+                let well = self.well;
+                let w = TRAY_ICON.min(well.right().max(1));
+                Rect::new(well.x.min(well.right() - w).max(0), well.y, w, well.h)
+            })
+        }).map(on_screen);
+        shown.chain(hidden.iter().filter_map(|&k| Some((k, anchor?)))).collect()
     }
 }
 
@@ -427,7 +435,19 @@ mod tests {
                         }
                     }
                     let arrow = l.tray_arrow.map(|a| s.rect(a)).map(|a| Rect::new(corner.0 + a.x, corner.1 + a.y, a.w, a.h));
-                    assert_eq!((of("h"), of("i")), (arrow, arrow));
+                    if theme.bar_style == crate::theme::BarStyle::Classic {
+                        let left = of("h").unwrap();
+                        assert_eq!(left.x, corner.0 + s.at(l.well.x));
+                        assert_eq!(left.w, s.len(TRAY_ICON));
+                        assert_eq!(of("i"), Some(left));
+                        assert!(arrow.is_none());
+                        let empty = bar_layout(theme, &fonts, 800, &Bar::default());
+                        let empty_at = empty.tray_places(theme, s, corner, &[], &["h"])[0].1;
+                        assert_eq!(empty_at.right(), corner.0 + s.at(800));
+                        assert!(empty_at.w > 0 && empty_at.h > 0);
+                    } else {
+                        assert_eq!((of("h"), of("i")), (arrow, arrow));
+                    }
                     assert!(arrow.is_some() || theme.bar_style == crate::theme::BarStyle::Classic, "XP and 7 have one here");
                     assert_eq!(of("z"), None);
                 }

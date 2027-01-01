@@ -299,3 +299,17 @@ Create &Shortcut = ショートカットの作成(&S)
 Rena&me = 名前の変更(&M)
 Rename = 名前の変更
 &New name: = 新しい名前(&N):
+
+# Hidden notification icons
+Hidden icons = 隠れているアイコン
+Left click = 左クリック
+Right click = 右クリック
+Show on the taskbar = タスク バーに表示する
+(not running) = (実行されていません)
+Unknown program = 不明なプログラム
+No other program shows an icon now. = 現在、ほかのプログラムのアイコンは表示されていません。
+Windows cannot identify these icons. = Windows はこれらのアイコンを識別できません。
+&Apply = 適用(&A)
+
+# Notification area save error
+Could not save the icon settings. The previous file was kept. = アイコンの設定を保存できませんでした。以前のファイルはそのまま残っています。

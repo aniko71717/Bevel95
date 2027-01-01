@@ -79,6 +79,9 @@ win2000-help-contents 92936
 win2000-help-find 8
 win2000-help-index 92666
 win2000-help-search 92666
+win2000-hidden-icons 242
+win2000-hidden-icons-150 456
+win2000-hidden-icons-200 1272
 win2000-keep-size-question 882
 win2000-log-off 14
 win2000-long-programs-640 5819
@@ -103,6 +106,8 @@ win2000-mouse-motion 327
 win2000-mouse-pointers 302
 win2000-notepad-typed 76
 win2000-notify-icons 229
+win2000-notify-icons-150 394
+win2000-notify-icons-200 1076
 win2000-notify-icons-7 229
 win2000-overfull 1037
 win2000-overfull-row-2 405
@@ -217,6 +222,9 @@ win95-hearts-menu 25149
 win95-hearts-passing 28786
 win95-hearts-trick 20882
 win95-help-article 103
+win95-hidden-icons 294
+win95-hidden-icons-150 571
+win95-hidden-icons-200 1536
 win95-keep-size-question 1711
 win95-long-programs-640 12567
 win95-long-programs-640-scrolls 10664
@@ -232,6 +240,8 @@ win95-mouse-motion 112
 win95-mouse-pointers 257
 win95-notepad-typed 97
 win95-notify-icons 281
+win95-notify-icons-150 483
+win95-notify-icons-200 1340
 win95-overfull 1373
 win95-overfull-row-2 381
 win95-properties 23754
@@ -351,6 +361,9 @@ win98-hearts-trick 20882
 win98-help-contents 38367
 win98-help-index 38228
 win98-help-search 38228
+win98-hidden-icons 294
+win98-hidden-icons-150 571
+win98-hidden-icons-200 1536
 win98-icon-pack 7342
 win98-keep-size-question 1058
 win98-log-off 21
@@ -374,6 +387,8 @@ win98-mouse-motion 112
 win98-mouse-pointers 257
 win98-notepad-typed 97
 win98-notify-icons 281
+win98-notify-icons-150 483
+win98-notify-icons-200 1340
 win98-overfull 1373
 win98-overfull-row-2 381
 win98-paint 50545

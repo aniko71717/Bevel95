@@ -299,3 +299,17 @@ Create &Shortcut = Skapa &genväg
 Rena&me = &Byt namn
 Rename = Byt namn
 &New name: = &Nytt namn:
+
+# Hidden notification icons
+Hidden icons = Dolda ikoner
+Left click = Vänsterklick
+Right click = Högerklick
+Show on the taskbar = Visa i aktivitetsfältet
+(not running) = (körs inte)
+Unknown program = Okänt program
+No other program shows an icon now. = Inga andra program visar ikoner just nu.
+Windows cannot identify these icons. = Windows kan inte identifiera de här ikonerna.
+&Apply = Verk&ställ
+
+# Notification area save error
+Could not save the icon settings. The previous file was kept. = Det gick inte att spara ikoninställningarna. Den tidigare filen har behållits.

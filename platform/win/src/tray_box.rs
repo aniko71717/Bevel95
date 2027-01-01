@@ -363,6 +363,9 @@ fn press(x: i32, y: i32, button: Button, at: POINT) {
     // Windows 7 Basic, as before Aero came: its program hears of the press at once, and an icon
     // held with the left button may be let go over the bar's notification area (`take_drag`).
     if !crate::aero_only::icons_dragged(crate::bar::aero_now()) {
+        if crate::bar::own_picture(key).is_some() {
+            return;
+        }
         if button == Button::Left {
             DRAGGED.with(|d| d.set(Some(key)));
         }
@@ -394,16 +397,13 @@ fn release(x: i32, y: i32, button: Button, at: POINT) {
         return;
     };
     if key_at(x, y) == Some(key) {
-        // Under Aero Bevel95's own icons and Windows' volume icon may be in the box (dragged there),
-        // and a press held for a drag is told now. Basic's box holds other programs' icons only.
-        if crate::aero_only::icons_dragged(crate::bar::aero_now()) {
-            if crate::bar::own_click(key, button) {
-                close(false);
-                return;
-            }
-            if crate::tray_drag::take_held(key) {
-                tray::mouse_down(key, button, at);
-            }
+        // A system icon hidden in another look can be in Basic's box too.
+        if crate::bar::own_click(key, button) {
+            close(false);
+            return;
+        }
+        if crate::aero_only::icons_dragged(crate::bar::aero_now()) && crate::tray_drag::take_held(key) {
+            tray::mouse_down(key, button, at);
         }
         tray::mouse_up(key, button, at);
     }

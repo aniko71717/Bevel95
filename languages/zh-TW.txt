@@ -298,3 +298,17 @@ Create &Shortcut = 建立捷徑(&S)
 Rena&me = 重新命名(&M)
 Rename = 重新命名
 &New name: = 新名稱(&N):
+
+# Hidden notification icons
+Hidden icons = 隱藏的圖示
+Left click = 按一下滑鼠左鍵
+Right click = 按一下滑鼠右鍵
+Show on the taskbar = 顯示在工作列上
+(not running) = (未執行)
+Unknown program = 未知的程式
+No other program shows an icon now. = 目前沒有其他程式顯示圖示。
+Windows cannot identify these icons. = Windows 無法識別這些圖示。
+&Apply = 套用(&A)
+
+# Notification area save error
+Could not save the icon settings. The previous file was kept. = 無法儲存圖示設定。已保留原有的檔案。

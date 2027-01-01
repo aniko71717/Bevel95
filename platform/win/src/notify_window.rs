@@ -16,6 +16,75 @@ use crate::bar::with_app;
 use crate::kit::{self, Hosted};
 use crate::log::log;
 use crate::properties_window::SheetHost;
+use crate::{tray, tray_choice};
+
+/// One snapshot of the icons and their current tooltips, shared by every list.
+/// A changing battery percentage or network name must never become a saved name.
+pub fn listed(era: bevel_core::theme::Era) -> (Vec<tray_choice::Listed>, usize) {
+    let (mut others, unknown) = tray_choice::listed(era);
+    let mut rows = Vec::new();
+    for (key, picture, tip) in crate::bar::own_indicators() {
+        if let Some(who) = tray_choice::own_identity(key) {
+            rows.push(tray_choice::Listed {
+                who, name: String::new(), system: true, tip, picture: Some(picture),
+                choice: tray_choice::own_choice(key).0, running: true,
+            });
+        } else if let Some(volume) = others.iter_mut().find(|row| row.system) {
+            volume.picture = Some(picture);
+            volume.tip = tip;
+        }
+    }
+    rows.append(&mut others);
+    (rows, unknown)
+}
+
+/// Short-lived click destination, separate from a saved choice.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub key: tray::Key,
+    who: Identity,
+}
+
+impl Target {
+    pub fn still_hidden(&self) -> bool {
+        if !with_app(|app| app.hidden_in_classic().contains(&self.key)).unwrap_or(false) {
+            return false;
+        }
+        if let Some(who) = tray_choice::own_identity(self.key) {
+            return self.who == who && tray_choice::own_choice(self.key).0 == Choice::Hide;
+        }
+        tray::shown().iter().any(|icon| {
+            icon.key() == self.key && tray_choice::identity(icon).as_ref() == Some(&self.who)
+                && tray_choice::choice_of(icon) == Some(Choice::Hide)
+        })
+    }
+}
+
+/// Keep only icons Windows still shows. A newly arrived icon cannot take over an
+/// old menu row, even if it occupies the same position on the bar.
+pub fn hidden_menu() -> Option<(Vec<Target>, bevel_core::paint::Menu)> {
+    use bevel_core::notify_icons::area;
+    let keys = with_app(|app| app.hidden_in_classic().to_vec())?;
+    let own = crate::bar::own_indicators();
+    let icons = tray::shown();
+    let mut targets = Vec::new();
+    let mut rows = Vec::new();
+    for key in keys {
+        let (who, label, picture) = if let Some((_, picture, tip)) = own.iter().find(|i| i.0 == key) {
+            let who = tray_choice::own_identity(key).or_else(|| icons.iter().find(|i| i.key() == key).and_then(tray_choice::identity));
+            let Some(who) = who else { continue };
+            (who, area::menu_label(tip, ""), Some(picture.clone()))
+        } else {
+            let Some(icon) = icons.iter().find(|i| i.key() == key) else { continue };
+            let Some(who) = tray_choice::identity(icon) else { continue };
+            let label = area::menu_label(&icon.tip, &tray_choice::name_of(&who.program));
+            (who, label, icon.picture.as_ref().map(|p| p.downscaled(16)))
+        };
+        targets.push(Target { key, who });
+        rows.push((label, picture));
+    }
+    (!rows.is_empty()).then(|| (targets, area::hidden_menu(rows.into_iter())))
+}
 
 /// The window, while it is open (one at a time), with each row's icon and program's name. Under the
 /// 7 and Vista styles (2026-12-16) in that style's frame and controls (`seven::framed`), as Bevel95
@@ -23,7 +92,6 @@ use crate::properties_window::SheetHost;
 pub struct NotifyHost {
     form: SevenFramed<NotifyIconsWindow>,
     who: Vec<(Identity, String)>,
-    rule: Rule,
 }
 
 impl Hosted for NotifyHost {
@@ -59,8 +127,10 @@ impl Hosted for XpNotifyHost {
                 let changes = kit::with::<XpNotifyHost, _>(|h| {
                     h.form.changes().into_iter().filter_map(|(i, c)| h.who.get(i).map(|(who, name)| (who.clone(), name.clone(), c))).collect::<Vec<_>>()
                 });
-                if let Some(changes) = changes.filter(|c| !c.is_empty()) {
-                    crate::tray_choice::set(&changes);
+                if let Some(changes) = changes.filter(|c| !c.is_empty())
+                    && !saved(crate::tray_choice::set(&changes))
+                {
+                    return;
                 }
                 kit::close::<XpNotifyHost>();
             }
@@ -82,7 +152,7 @@ pub fn open<const OWN: bool>() {
         return;
     };
     let rule = rule.unwrap_or(Rule::Classic);
-    let (listed, unlisted) = crate::tray_choice::listed(era);
+    let (listed, unlisted) = listed(era);
     // Under the 7 and Vista styles the frame and controls of that style (Vista keeps XP's rule for
     // which icons hide, but never XP's window: Bevel95's own list in Vista's dress).
     let seven = kit::seven_glass();
@@ -105,7 +175,10 @@ pub fn open<const OWN: bool>() {
     }
     let rows: Vec<(Row, bool)> = listed
         .iter()
-        .map(|l| (Row { picture: l.picture.clone(), name: l.shown_name(), running: l.running }, rule.ticked(l.choice)))
+        .map(|l| {
+            let shown = if l.system { l.choice != Choice::Hide } else { rule.ticked(l.choice) };
+            (Row { picture: l.picture.clone(), name: l.shown_name(), running: l.running }, shown)
+        })
         .collect();
     let who = listed.into_iter().map(|l| (l.who, l.name)).collect();
     let count = rows.len();
@@ -113,7 +186,7 @@ pub fn open<const OWN: bool>() {
     form.unlisted = unlisted;
     let framed = seven.is_some();
     let form = SevenFramed::new(form, seven);
-    if kit::open_dialog_framed(owner, NotifyHost { form, who, rule }, framed, |w, h| place(owner, w, h)).is_some() {
+    if kit::open_dialog_framed(owner, NotifyHost { form, who }, framed, |w, h| place(owner, w, h)).is_some() {
         log(&format!("opened Notification Icons ({count} icons)"));
     }
 }
@@ -149,25 +222,42 @@ pub fn look_changed() {
     }
 }
 
+/// Leave a refused batch editable. In particular, do not mark rows applied after the
+/// count or size limit refused the change, or dismiss the dialog on a failed save.
+pub fn saved(ok: bool) -> bool {
+    if !ok {
+        crate::confirm_window::message("Bevel95", bevel_core::language::tr("Could not save the icon settings. The previous file was kept."));
+    }
+    ok
+}
+
 /// Hands the boxes changed since the last Apply to the remembered list.
-fn apply() {
+fn apply() -> bool {
     let changes = kit::with::<NotifyHost, _>(|h| {
-        h.form.changes().into_iter().filter_map(|(i, ticked)| h.who.get(i).map(|(who, name)| (who.clone(), name.clone(), h.rule.choice_for(ticked)))).collect::<Vec<_>>()
+        h.form.changes().into_iter().filter_map(|(i, ticked)| {
+            let (who, name) = h.who.get(i)?;
+            // Ticking an icon back on is an explicit choice even when a different look
+            // normally puts it in its overflow panel.
+            let choice = if ticked { Choice::Show } else { Choice::Hide };
+            Some((who.clone(), name.clone(), choice))
+        }).collect::<Vec<_>>()
     });
     let Some(changes) = changes.filter(|c| !c.is_empty()) else {
-        return;
+        return true;
     };
-    crate::tray_choice::set(&changes);
+    if !saved(crate::tray_choice::set(&changes)) {
+        return false;
+    }
     kit::update::<NotifyHost>(|h| h.form.applied_now());
+    true
 }
 
 fn activate(part: Part) {
     match part {
-        Part::Ok => {
+        Part::Ok if apply() => close(),
+        Part::Apply => {
             apply();
-            close();
         }
-        Part::Apply => apply(),
         Part::Cancel | Part::TitleClose => close(),
         _ => {}
     }

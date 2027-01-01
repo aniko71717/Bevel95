@@ -79,8 +79,10 @@ const WM_MENU_GLASS: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP +
 pub enum Kind {
     /// The bar's right-click menu, as it was when it opened: entry i is `BarMenu::entry(i)`.
     BarMenu(bar_menu::BarMenu),
-    /// Its Bevel95 submenu: entries are `bar_menu::own_entry` ones.
-    BarOwn(bar_menu::Own),
+    /// The commands as they stood when the submenu opened.
+    BarOwn(Vec<Option<BarEntry>>),
+    HiddenIcons(Vec<crate::notify_window::Target>),
+    IconClicks(crate::notify_window::Target),
     /// The Theme submenu: entry i is the look `bar_menu::theme_at(i)`.
     Theme,
     /// The Colors submenu: entry i is `bar_menu::colors_at(i)`.
@@ -1082,6 +1084,7 @@ fn submenu_of(level: usize, index: usize) -> Option<(Kind, Menu, MenuStyle)> {
     #[allow(clippy::large_enum_variant)]
     enum Want {
         Ready(Kind, Menu, MenuStyle),
+        HiddenIcons,
         Folder(Tree, Vec<usize>, Folder),
         Documents,
         Fixed(StartEntry),
@@ -1097,7 +1100,8 @@ fn submenu_of(level: usize, index: usize) -> Option<(Kind, Menu, MenuStyle)> {
         let want = match &parent.kind {
             Kind::BarMenu(of) if of.entry(index) == Some(BarEntry::Bevel95) => {
                 let own = bar_menu::Own { desktop: app.desktop, desktop_key: crate::bar::desktop_key(), find_key: app.windows_key == bevel_core::config::WindowsKey::Find };
-                Want::Ready(Kind::BarOwn(own), bar_menu::own_menu_in(own, app.bar_style), MenuStyle::Popup)
+                let (menu, actions) = bar_menu::own_on_bar(own, app.bar_style, !app.hidden_in_classic().is_empty());
+                Want::Ready(Kind::BarOwn(actions), menu, MenuStyle::Popup)
             }
             Kind::BarMenu(of) if of.entry(index) == Some(BarEntry::Toolbars) => {
                 Want::Ready(Kind::Toolbars, bar_menu::toolbars_menu_in(app.quick_launch_on(), app.bar_style), MenuStyle::Popup)
@@ -1105,16 +1109,20 @@ fn submenu_of(level: usize, index: usize) -> Option<(Kind, Menu, MenuStyle)> {
             Kind::Band if bevel_core::quick_launch::band_entry(app.era, index) == Some(bevel_core::quick_launch::BandEntry::Toolbars) => {
                 Want::Ready(Kind::Toolbars, bar_menu::toolbars_menu(app.quick_launch_on()), MenuStyle::Popup)
             }
-            Kind::BarOwn(own) if bar_menu::own_entry(*own, index) == Some(BarEntry::Theme) => {
+            Kind::BarOwn(actions) if actions.get(index) == Some(&Some(BarEntry::HiddenIcons)) => Want::HiddenIcons,
+            Kind::HiddenIcons(targets) => {
+                Want::Ready(Kind::IconClicks(targets.get(index)?.clone()), bevel_core::notify_icons::area::clicks(), MenuStyle::Popup)
+            }
+            Kind::BarOwn(actions) if actions.get(index) == Some(&Some(BarEntry::Theme)) => {
                 Want::Ready(Kind::Theme, bar_menu::theme_menu(app.era, app.bar_style), MenuStyle::Popup)
             }
-            Kind::BarOwn(own) if bar_menu::own_entry(*own, index) == Some(BarEntry::Colors) => {
+            Kind::BarOwn(actions) if actions.get(index) == Some(&Some(BarEntry::Colors)) => {
                 Want::Ready(Kind::Colors, bar_menu::colors_menu(app.colors), MenuStyle::Popup)
             }
-            Kind::BarOwn(own) if bar_menu::own_entry(*own, index) == Some(BarEntry::Size) => {
+            Kind::BarOwn(actions) if actions.get(index) == Some(&Some(BarEntry::Size)) => {
                 Want::Ready(Kind::Size, bar_menu::size_menu(app.scale), MenuStyle::Popup)
             }
-            Kind::BarOwn(own) if bar_menu::own_entry(*own, index) == Some(BarEntry::MonitorLines) => {
+            Kind::BarOwn(actions) if actions.get(index) == Some(&Some(BarEntry::MonitorLines)) => {
                 Want::Ready(Kind::MonitorLines, bar_menu::monitor_lines_menu(app.monitor_lines, app.scale), MenuStyle::Popup)
             }
             Kind::DesktopOwn(newer) if bevel_core::desktop::own_entry_for(index, *newer) == Some(bevel_core::desktop::OwnEntry::MonitorLines) => {
@@ -1180,6 +1188,10 @@ fn submenu_of(level: usize, index: usize) -> Option<(Kind, Menu, MenuStyle)> {
     let started = std::time::Instant::now();
     let (kind, mut menu, style) = match want {
         Want::Ready(kind, menu, style) => (kind, menu, style),
+        Want::HiddenIcons => {
+            let (targets, menu) = crate::notify_window::hidden_menu()?;
+            (Kind::HiddenIcons(targets), menu, MenuStyle::Cascade)
+        }
         Want::Folder(tree, path, folder) => {
             let folder_icon = match tree {
                 // Under XP's style All Programs' folders show XP's own (shell32 20, 2026-12-03).
@@ -2253,10 +2265,21 @@ fn choose(level: usize, index: usize) {
         return;
     }
     let action = match kind {
+        Kind::HiddenIcons(_) => return,
+        Kind::IconClicks(target) => {
+            let button = match index {
+                0 => crate::tray::Button::Left,
+                1 => crate::tray::Button::Right,
+                _ => return,
+            };
+            close(false);
+            crate::bar::hidden_click(target, button);
+            return;
+        }
         Kind::BarMenu(..) | Kind::BarOwn(_) => {
             let entry = match kind {
                 Kind::BarMenu(of) => of.entry(index),
-                Kind::BarOwn(own) => bar_menu::own_entry(own, index),
+                Kind::BarOwn(actions) => actions.get(index).copied().flatten(),
                 _ => None,
             };
             let Some(BarEntry::Command(command)) = entry else {

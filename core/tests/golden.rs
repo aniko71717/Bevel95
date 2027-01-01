@@ -1100,6 +1100,47 @@ fn own_icons_window_scene(theme: &Theme, era: Era, fonts: &Fonts) -> Framebuffer
 
 /// The Notification Icons window (GitHub issue 13): three test programs' icons, one unticked, and
 /// one remembered whose program is not running; the second row selected with the keyboard.
+/// Made-up programs, as in the matching Settings picture. Show how the bar closes up
+/// and both commands remain reachable, without modifying any program's list of icons.
+fn hidden_area_scene(theme: &Theme, era: Era, fonts: &Fonts) -> Framebuffer {
+    use bevel_core::notify_icons::area::{self, Item};
+    use bevel_core::tray_choice::{Choice, Rule};
+    let base = Item { choice: Some(Choice::Default), system: false, inactive: false, order: None };
+    let items = [base, Item { choice: Some(Choice::Hide), ..base }, base];
+    let pictures = [icon(&MAIL, 1), icon(&COMPUTER, 1), icon(&DOCUMENT, 1)];
+    let (shown, hidden) = area::places(&items, Rule::Classic, false);
+    let state = Bar {
+        tray: shown.iter().map(|&i| Some(pictures[i].clone())).collect(),
+        clock: CLOCK.to_string(),
+        clock_widest: WIDEST.to_string(),
+        ..Bar::default()
+    };
+    let (mut menu, actions) = bar_menu::own_on_bar(bar_menu::Own::default(), theme.bar_style, true);
+    let row = actions.iter().position(|a| *a == Some(BarEntry::HiddenIcons)).unwrap();
+    menu.hover = Some(row);
+    let (parent, layout) = menu_image(theme, fonts, &menu, MenuStyle::Popup);
+    let mut icons = area::hidden_menu(hidden.iter().map(|&i| (String::from("Disk Monitor"), Some(pictures[i].clone()))));
+    icons.hover = Some(0);
+    let (child, list) = menu_image(theme, fonts, &icons, MenuStyle::Cascade);
+    let (last, _) = menu_image(theme, fonts, &area::clicks(), MenuStyle::Popup);
+    let width = parent.width + child.width + last.width + 24;
+    let mut bar = Framebuffer::new(width, theme.bar.height, 0);
+    let places = paint::paint_bar(&mut bar, theme, fonts, &state);
+    assert_eq!(places.tray.len(), 2);
+    let mut screen = Framebuffer::new(width, parent.height + bar.height + 16, desktop(era));
+    screen.blit(&bar, 0, screen.height - bar.height);
+    let bounds = Rect::new(0, 0, width, screen.height);
+    let mut rect = Rect::new(8, 8, parent.width, parent.height);
+    screen.blit(&parent, rect.x, rect.y);
+    for (image, layout, index) in [(&child, &layout, row), (&last, &list, 0)] {
+        let entry = entry_on_screen(rect, layout, index);
+        let (x, y) = place_submenu(rect, entry, image.width, image.height, 3, theme.popup.submenu, bounds);
+        screen.blit(image, x, y);
+        rect = Rect::new(x, y, image.width, image.height);
+    }
+    screen
+}
+
 fn notify_icons_scene(theme: &Theme, era: Era, fonts: &Fonts, seven: bool) -> Framebuffer {
     use bevel_core::kit::{Form, Key, Mods};
     use bevel_core::notify_icons::{NotifyIconsWindow, Row};
@@ -2525,11 +2566,13 @@ fn classic_scenes(w95: &Theme, w98: &Theme, w2000: &Theme) -> Vec<Scene> {
             "Desktop Icons (Bevel95 Settings, Desktop page, Desktop Icons...; GitHub issue 18): one box per icon of Bevel95's own, the Recycle Bin unticked, Outlook Express grayed (its program missing)",
             own_icons_window_scene(theme, era, &fonts),
         );
-        add(
-            "notify-icons",
-            "Notification Icons (Bevel95 Settings, Taskbar page, Customize...; GitHub issue 13): a box per other program's icon, ticked shows; one unticked, one remembered whose program is not running; the second row selected",
-            notify_icons_scene(theme, era, &fonts, false),
-        );
+        let settings = notify_icons_scene(theme, era, &fonts, false);
+        let hidden = hidden_area_scene(theme, era, &fonts);
+        for (q, suffix) in [(4, ""), (6, "-150"), (8, "-200")] {
+            let scale = Scale::from_quarters(q);
+            add(&format!("notify-icons{suffix}"), "Notification area in Bevel95 Settings, one icon hidden and one saved but absent", scale.enlarge(&settings));
+            add(&format!("hidden-icons{suffix}"), "The classic bar with one icon hidden, and both clicks in its Bevel95 submenu", scale.enlarge(&hidden));
+        }
         if era == Era::Win2000 {
             add(
                 "notify-icons-7",

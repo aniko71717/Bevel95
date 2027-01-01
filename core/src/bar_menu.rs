@@ -174,6 +174,8 @@ pub enum BarEntry {
     Size,
     /// Opens the Monitor Lines submenu (`monitor_lines_menu`).
     MonitorLines,
+    /// The classic bar's hidden icons, only while at least one is out of sight.
+    HiddenIcons,
     /// Opens the Bevel95 submenu (`own_menu`).
     Bevel95,
     /// Opens the Toolbars submenu (`toolbars_menu`; 98 and 2000).
@@ -295,6 +297,19 @@ pub fn toolbars_menu_in(quick_launch: bool, style: crate::theme::BarStyle) -> Me
         return seven_toolbars_menu();
     }
     toolbars_menu(quick_launch)
+}
+
+/// Remember the commands together with the rows. An icon can go away with the menu
+/// still open, which must never turn the following click into another command.
+pub fn own_on_bar(own: Own, style: BarStyle, hidden: bool) -> (Menu, Vec<Option<BarEntry>>) {
+    let mut menu = own_menu_in(own, style);
+    let mut actions: Vec<_> = own_entries(own).iter().map(|e| e.map(|(_, action)| action)).collect();
+    if style == BarStyle::Classic && hidden {
+        let at = actions.iter().position(Option::is_none).unwrap_or(actions.len());
+        menu.entries.insert(at, MenuEntry::submenu(tr("Hidden icons"), None));
+        actions.insert(at, Some(BarEntry::HiddenIcons));
+    }
+    (menu, actions)
 }
 
 /// What entry `index` of `own_menu(own)` does (`None` for a separator).
@@ -777,6 +792,26 @@ mod tests {
     /// Each look's menu in its own words and order (2026-12-23), as the captures show them
     /// (win95-taskbar-contextmenu, win98- and win2000-truecolor-ql-barmenu-*, winxp-truecolor-taskbar-menu,
     /// vista-basic-bar-menu-locked), with Bevel95's one entry above Properties; no look has another's.
+    #[test]
+    fn hidden_icons_only_add_a_row_to_the_classic_bar_and_preserve_commands() {
+        let own = Own::default();
+        for style in [BarStyle::Classic, BarStyle::Xp, BarStyle::Vista, BarStyle::Seven, BarStyle::Win31] {
+            for hidden in [false, true] {
+                let (mut menu, mut actions) = own_on_bar(own, style, hidden);
+                let row = actions.iter().position(|a| *a == Some(BarEntry::HiddenIcons));
+                assert_eq!(row.is_some(), style == BarStyle::Classic && hidden);
+                if let Some(i) = row {
+                    assert_eq!(menu.entries.remove(i).kind, crate::paint::EntryKind::Submenu);
+                    actions.remove(i);
+                }
+                assert_eq!(labels(&menu), labels(&own_menu_in(own, style)));
+                for (i, action) in actions.into_iter().enumerate() {
+                    assert_eq!(action, own_entry(own, i));
+                }
+            }
+        }
+    }
+
     #[test]
     fn each_looks_menu_is_its_own() {
         let said = |of: BarMenu| labels(&of.menu());

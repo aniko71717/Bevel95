@@ -299,3 +299,17 @@ Create &Shortcut = &צור קיצור דרך
 Rena&me = ש&נה שם
 Rename = שינוי שם
 &New name: = &שם חדש:
+
+# Hidden notification icons
+Hidden icons = סמלים מוסתרים
+Left click = לחיצה שמאלית
+Right click = לחיצה ימנית
+Show on the taskbar = הצג בשורת המשימות
+(not running) = (אינו פועל)
+Unknown program = תוכנית לא מוכרת
+No other program shows an icon now. = אין תוכניות אחרות המציגות סמל כעת.
+Windows cannot identify these icons. = ל-Windows אין אפשרות לזהות סמלים אלה.
+&Apply = ה&חל
+
+# Notification area save error
+Could not save the icon settings. The previous file was kept. = לא ניתן לשמור את הגדרות הסמלים. הקובץ הקודם נשמר.

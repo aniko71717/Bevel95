@@ -6,15 +6,18 @@
 //!
 //! The originals: Windows 95, 98 and 2000 had no hiding at all, so the notification area itself
 //! stays exactly as theirs, and the choice lives here, where Bevel95's own settings live (the
-//! owner, 2026-12-03). One row per icon: its tick box, its picture, its program's name as Windows
-//! gives it (the file's description). Ticked, the icon shows; unticked, it is not drawn and takes no
+//! owner, 2026-12-03). One row per icon: its tick box, its picture, and the tooltip at open time,
+//! falling back to the program's name. Ticked, the icon shows; unticked, it is not drawn and takes no
 //! room (under 7: it goes into the box the arrow opens; ticked, it stays on the bar). Icons whose
 //! program is not running now are listed from the remembered list (`tray_choice`), so they can be
 //! shown again. Drawn with the look's parts, as Windows' list views with check boxes (the Programs
 //! page's rows: `tree::paint_row` at the outermost level, which has no lines). The layout is
 //! Bevel95's own (PROVISIONAL), on the Desktop Icons window's rules.
 
+pub mod area;
+
 use crate::dialog::{self, TitleButtons};
+use crate::language::tr;
 use crate::fb::{Framebuffer, Icon, Rect};
 use crate::kit::{Effect, Form, Key, Mods, Press};
 use crate::programs::Tick;
@@ -39,13 +42,7 @@ const BUTTON_H: i32 = 23;
 const BUTTON_GAP: i32 = 6;
 
 /// The words over the list in the classic looks, and under the 7 style.
-const CLASSIC_TEXT: [&str; 2] = ["Ticked icons show in the notification area. An", "unticked icon is not drawn; its program keeps running."];
 const SEVEN_TEXT: [&str; 2] = ["Ticked icons show on the taskbar. The others are", "in the box that the arrow beside the icons opens."];
-const EMPTY: &str = "No other program shows an icon now.";
-/// The list is empty, but icons are there whose program Windows will not name (they cannot be
-/// chosen and always show).
-const UNNAMED: [&str; 2] = ["The icons there now cannot be chosen: Windows", "does not say which program shows them."];
-const NOT_RUNNING: &str = " (not running)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -119,17 +116,17 @@ impl NotifyIconsWindow {
 
     /// Row `i`'s label: the program's name, and that it is not running when it is not.
     pub fn label(&self, i: usize) -> String {
-        self.rows.get(i).map_or_else(String::new, |r| if r.running { r.name.clone() } else { format!("{}{NOT_RUNNING}", r.name) })
+        self.rows.get(i).map_or_else(String::new, |r| if r.running { r.name.clone() } else { format!("{} {}", r.name, tr("(not running)")) })
     }
 
     /// What an empty list says: that no other program shows an icon, unless icons are there that
     /// cannot be listed.
-    pub fn empty_text(&self) -> &'static [&'static str] {
-        if self.unlisted > 0 { &UNNAMED } else { std::slice::from_ref(&EMPTY) }
+    pub fn empty_text(&self) -> &'static str {
+        if self.unlisted > 0 { tr("Windows cannot identify these icons.") } else { tr("No other program shows an icon now.") }
     }
 
     fn text(&self) -> [&'static str; 2] {
-        if self.seven { SEVEN_TEXT } else { CLASSIC_TEXT }
+        if self.seven { SEVEN_TEXT } else { [tr("Show on the taskbar"), ""] }
     }
 
     fn inside() -> Rect {
@@ -197,7 +194,7 @@ impl Form for NotifyIconsWindow {
     type Part = Part;
 
     fn title(&self) -> &str {
-        TITLE
+        if self.seven { TITLE } else { tr("Notification Area") }
     }
     fn size(&self) -> (i32, i32) {
         (WIDTH, self.buttons_y() + BUTTON_H + 10)
@@ -212,9 +209,10 @@ impl Form for NotifyIconsWindow {
         let font = fonts.regular;
         let held = |p: Part| self.pressed == Some(p);
         let buttons = TitleButtons { help: None, close: self.rect(Part::TitleClose).map(|r| (r, held(Part::TitleClose))) };
-        dialog::window_frame(fb, theme, fonts, self.era, TITLE, &buttons);
+        dialog::window_frame(fb, theme, fonts, self.era, self.title(), &buttons);
         for (k, line) in self.text().iter().enumerate() {
-            font.draw(fb, MARGIN, TEXT_Y + LINE_H * k as i32, line, c.text);
+            let y = TEXT_Y + LINE_H * k as i32 + if self.seven { 0 } else { LINE_H };
+            font.draw(fb, MARGIN, y, &font.elide(line, WIDTH - 2 * MARGIN), c.text);
         }
         fb.frame(LIST, c.shadow, c.highlight);
         fb.frame(LIST.inset(1, 1, 1, 1), c.dark_shadow, c.light);
@@ -222,9 +220,7 @@ impl Form for NotifyIconsWindow {
         let w = self.rows_width();
         let mut rows = Framebuffer::new(w, inside.h, c.window);
         if self.rows.is_empty() {
-            for (k, line) in self.empty_text().iter().enumerate() {
-                font.draw(&mut rows, 4, 2 + LINE_H * k as i32, line, c.shadow);
-            }
+            font.draw(&mut rows, 4, 2, &font.elide(self.empty_text(), w - 8), c.shadow);
         }
         let focused = self.focus == Part::List && self.active;
         let style = TreeStyle::of(self.era);
@@ -248,7 +244,7 @@ impl Form for NotifyIconsWindow {
             scroll.paint(fb, c, self.top, held(Part::ScrollUp), held(Part::ScrollDown));
         }
         let default = if matches!(self.focus, Part::Ok | Part::Cancel | Part::Apply) { self.focus } else { Part::Ok };
-        for (part, label) in [(Part::Ok, "OK"), (Part::Cancel, "Cancel"), (Part::Apply, "&Apply")] {
+        for (part, label) in [(Part::Ok, tr("OK")), (Part::Cancel, tr("Cancel")), (Part::Apply, tr("&Apply"))] {
             let Some(r) = self.rect(part) else { continue };
             let focused = self.focus == part && self.keys && self.active;
             dialog::push_button(fb, theme, font, r, label, part == default, held(part), focused, self.enabled(part), self.keys);
@@ -350,9 +346,10 @@ impl Form for NotifyIconsWindow {
         Some(Vec::new())
     }
     fn access(&mut self, ch: char) -> Vec<Effect<Part>> {
-        match ch.to_ascii_lowercase() {
-            'a' if self.enabled(Part::Apply) => vec![Effect::Activate(Part::Apply)],
-            _ => Vec::new(),
+        if self.enabled(Part::Apply) && crate::text::matches_access_key(tr("&Apply"), ch) {
+            vec![Effect::Activate(Part::Apply)]
+        } else {
+            Vec::new()
         }
     }
     fn space(&mut self) -> Vec<Effect<Part>> {
@@ -469,19 +466,19 @@ mod tests {
     fn the_words_fit_the_window() {
         let tahoma = crate::text::stored("Tahoma", 11, false).unwrap();
         for font in [crate::text::ms_sans_serif(), &tahoma] {
-            for line in CLASSIC_TEXT.iter().chain(&SEVEN_TEXT) {
+            for line in [tr("Show on the taskbar")].iter().chain(&SEVEN_TEXT) {
                 assert!(font.measure(line) <= WIDTH - 2 * MARGIN, "{line}");
             }
         }
         let mut empty = NotifyIconsWindow::new(Era::Win98, false, Vec::new(), false);
         assert_eq!(empty.focus(), Part::Ok);
         assert_eq!(empty.tab_stops(), vec![Part::Ok, Part::Cancel]);
-        assert_eq!(empty.empty_text(), [EMPTY]);
+        assert_eq!(empty.empty_text(), "No other program shows an icon now.");
         // Icons whose program Windows will not name: the list does not claim there are none.
         empty.unlisted = 2;
-        assert_eq!(empty.empty_text(), UNNAMED);
+        assert_eq!(empty.empty_text(), "Windows cannot identify these icons.");
         for font in [crate::text::ms_sans_serif(), &tahoma] {
-            for line in UNNAMED.iter().chain([&EMPTY]) {
+            for line in [empty.empty_text(), "No other program shows an icon now."] {
                 assert!(font.measure(line) <= empty.rows_width() - 8, "{line}");
             }
         }
