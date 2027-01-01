@@ -88,8 +88,6 @@ pub enum Dress {
 
 /// Windows' own date and time settings.
 pub const DATE_AND_TIME: &str = "ms-settings:dateandtime";
-/// Windows' own taskbar settings.
-pub const TASKBAR: &str = "ms-settings:taskbar";
 /// Windows' own Start menu settings.
 pub const START_MENU: &str = "ms-settings:personalization-start";
 /// Windows' own Volume Mixer (in Windows' system folder; started by its whole path).
@@ -114,9 +112,9 @@ pub fn under(style: BarStyle, window: Window, basic: bool) -> Dress {
         // Windows' own windows Bevel95 builds for the style.
         W::Run | W::ShutDown => own,
         W::LogOff => Dress::Becomes(W::ShutDown),
-        W::TaskbarProperties if vista => Dress::WindowsOwn(TASKBAR),
+        W::TaskbarProperties if vista => Dress::Vista,
         W::TaskbarProperties => Dress::Becomes(W::SevenTaskbar),
-        W::SevenTaskbar if vista => Dress::Unreachable("Vista's Taskbar Properties opens Windows' own"),
+        W::SevenTaskbar if vista => Dress::Unreachable("Vista has its own Taskbar and Notification Area pages"),
         W::SevenTaskbar => Dress::Seven,
         W::StartMenuProperties => Dress::WindowsOwn(START_MENU),
         W::DateTime if vista => Dress::WindowsOwn(DATE_AND_TIME),
@@ -132,7 +130,8 @@ pub fn under(style: BarStyle, window: Window, basic: bool) -> Dress {
         // Bevel95's own programs are not listed under 7 and Vista; nor their Help.
         W::Help => Dress::Unreachable("Bevel95's own programs are not listed under 7 and Vista; Help and Support opens Microsoft's pages"),
         W::BeforeYouStart => Dress::Unreachable("shown only at a portable copy's first start, before any look is chosen"),
-        W::XpNotifications => Dress::Unreachable("XP's Customize Notifications: the XP style only"),
+        W::XpNotifications if vista => Dress::Vista,
+        W::XpNotifications => Dress::Unreachable("Windows 7 has its own notification icon settings"),
         W::MouseProperties => Dress::Unreachable("Mouse Properties opens under 95, 98, 2000 and XP only"),
         W::DesktopIcons | W::DisplayProperties | W::Pattern | W::DesktopItems => {
             Dress::Unreachable("the classic desktop and its Properties do not exist under 7 and Vista")
@@ -231,7 +230,8 @@ mod tests {
             assert_eq!(under(BarStyle::Seven, w, true), Dress::Seven, "{w:?}");
         }
         assert_eq!(under(BarStyle::Vista, Window::DateTime, true), Dress::WindowsOwn(DATE_AND_TIME));
-        assert_eq!(under(BarStyle::Vista, Window::TaskbarProperties, true), Dress::WindowsOwn(TASKBAR));
+        assert_eq!(under(BarStyle::Vista, Window::TaskbarProperties, true), Dress::Vista);
+        assert_eq!(under(BarStyle::Vista, Window::XpNotifications, true), Dress::Vista);
         assert_eq!(under(BarStyle::Seven, Window::StartMenuProperties, false), Dress::WindowsOwn(START_MENU));
     }
 }

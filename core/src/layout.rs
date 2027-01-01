@@ -87,7 +87,7 @@ impl BarLayout {
         };
         let shown = on_bar.iter().enumerate().filter_map(|(i, &k)| Some((k, on_screen(self.tray_slot(theme, i)?))));
         let anchor = self.tray_arrow.or_else(|| {
-            (theme.bar_style == crate::theme::BarStyle::Classic).then(|| {
+            matches!(theme.bar_style, crate::theme::BarStyle::Classic | crate::theme::BarStyle::Vista).then(|| {
                 let well = self.well;
                 let w = TRAY_ICON.min(well.right().max(1));
                 Rect::new(well.x.min(well.right() - w).max(0), well.y, w, well.h)

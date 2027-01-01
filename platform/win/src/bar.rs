@@ -124,6 +124,10 @@ mod idle {
     static SCREEN_OFF: AtomicBool = AtomicBool::new(false);
     static LOCKED: AtomicBool = AtomicBool::new(false);
 
+    pub(super) fn running() -> bool {
+        bevel_core::idle_tick::runs(SCREEN_OFF.load(Ordering::SeqCst), LOCKED.load(Ordering::SeqCst))
+    }
+
     /// Asks Windows to tell the bar when the screen goes off or on and the session is locked.
     pub fn watch(bar: HWND) {
         // SAFETY: our own window; the registrations end with it (the process).
@@ -157,13 +161,14 @@ mod idle {
             }
             _ => return false,
         }
-        let runs = bevel_core::idle_tick::runs(SCREEN_OFF.load(Ordering::SeqCst), LOCKED.load(Ordering::SeqCst));
+        let runs = running();
         // SAFETY: our own window and timer.
         unsafe {
             if runs {
                 SetTimer(bar, super::TICK, super::TICK_MS, None);
             } else {
                 KillTimer(bar, super::TICK);
+                KillTimer(bar, super::TRAY_SLIDE);
             }
         }
         // The glass rests too; the paint that follows sets it reading again.
@@ -511,6 +516,8 @@ pub(crate) const PEEK_FADE: usize = 9;
 /// The frame clock's step of a program's marquee and flash on its button (`progress::moving`):
 /// the marquee crosses the button in 1.5 s, 8 px a step on the tick.
 const PROGRESS: usize = 10;
+/// Next frame of XP's and Vista's expanding or contracting notification area.
+const TRAY_SLIDE: usize = 11;
 /// The timer that moves the 7 style's parts lighting up or going out under the pointer
 /// (`seven_bar::step_glow`), at the motion timer's pace, and only while one moves.
 const GLOW: usize = 7;
@@ -736,11 +743,13 @@ pub struct App {
     /// opened out (a new tooltip of one of these is worth a paint under the XP style: finding 8 of
     /// the review of 2026-12-04).
     tray_hidden_by_rule: Vec<tray::Key>,
-    /// Under the XP style (GitHub issue 13): the notification area opened out by its round arrow,
-    /// when the pointer was last over the area (it closes `XP_OPEN_FOR_MS` after), and when the bar
-    /// must look again (an icon going inactive, the opened area closing).
-    xp_tray_open: bool,
-    xp_tray_seen: Instant,
+    /// XP and Vista reveal hidden icons beside the clock. Wake for a change of activity
+    /// even while the bar otherwise has no reason to paint.
+    xp_tray: bevel_core::notify_icons::slide::Slide,
+    /// Network, power and volume have Bevel95 click handlers. XP counts their use too.
+    indicator_used: [Instant; 3],
+    /// Separate from the slide so losing the last hidden icon cannot lose the capture.
+    xp_arrow_pressed: Option<theme::BarStyle>,
     xp_tray_wake: Option<Instant>,
     /// Where the notification area's stand-in windows were last put (the bar, the well).
     stand_in: Option<(RECT, RECT)>,
@@ -860,7 +869,8 @@ impl App {
             theme::BarStyle::Classic | theme::BarStyle::Win31 => Some(Rule::Classic),
             theme::BarStyle::Seven => Some(Rule::Seven),
             // Vista hid inactive icons behind its arrow as XP did (2026-12-09).
-            theme::BarStyle::Xp | theme::BarStyle::Vista => Some(Rule::Xp { hide_inactive: self.options.hide_inactive }),
+            theme::BarStyle::Xp => Some(Rule::Xp { hide_inactive: self.options.hide_inactive }),
+            theme::BarStyle::Vista => Some(Rule::Vista { hide_inactive: self.options.hide_inactive }),
         }
     }
 
@@ -1493,8 +1503,9 @@ pub fn run() -> u32 {
             tray_hidden: Vec::new(),
             tray_hidden_count: 0,
             tray_hidden_by_rule: Vec::new(),
-            xp_tray_open: false,
-            xp_tray_seen: Instant::now(),
+            xp_tray: Default::default(),
+            indicator_used: [Instant::now(); 3],
+            xp_arrow_pressed: None,
             xp_tray_wake: None,
             stand_in: None,
             hover: None,
@@ -3308,6 +3319,7 @@ fn release_tray(bar: HWND, button: tray::Button, x: i32, y: i32) -> bool {
 /// double-click); ours opens it at once and leaves it for the mixer if a second click follows.
 /// Windows 11's own panel for its volume icon is not opened.
 fn speaker_click(bar: HWND, button: tray::Button) {
+    with_app(|app| app.indicator_used[2] = Instant::now());
     match button {
         tray::Button::Left => {
             if speaker_double_click() {
@@ -3333,6 +3345,7 @@ fn speaker_click(bar: HWND, button: tray::Button) {
 /// double-click its network status (Status, as in 95 to 2000). Battery: a double-click opens
 /// Windows' battery settings (the Power Meter's place). A right-click gives each its menu.
 fn status_click(bar: HWND, key: tray::Key, button: tray::Button) {
+    with_app(|app| app.indicator_used[usize::from(key == POWER_KEY)] = Instant::now());
     let at = cursor();
     match button {
         tray::Button::Left => {
@@ -5219,7 +5232,10 @@ fn tick(bar: HWND) {
     }
     // Under the XP style: an icon went inactive, or the opened notification area closes (GitHub
     // issue 13). The paint works out what holds now.
-    if with_app(|app| app.xp_tray_wake.is_some_and(|w| Instant::now() >= w) && std::mem::take(&mut app.xp_tray_wake).is_some()).unwrap_or(false) {
+    if with_app(|app| {
+        let now = Instant::now();
+        app.xp_tray.close_if_due(now) || app.xp_tray_wake.take_if(|w| *w <= now).is_some()
+    }).unwrap_or(false) {
         repaint();
     }
     let Some((ours, ending, monitor, dpi, clock_changed, ticks, last_front)) = with_app(|app| {
@@ -5606,10 +5622,16 @@ fn status_changed(ticks: u32) -> bool {
         // What the style's picture shows (7 and Vista: the signal's bars, never the traffic).
         let look = |n: &bevel_core::status::Network| bevel_core::style_pictures::network_shown(app.bar_style, n);
         let mut changed = look(&network) != look(&app.network);
+        if changed {
+            app.indicator_used[0] = Instant::now();
+        }
         app.network = network;
         if ticks.is_multiple_of(REFRESH_TICKS) {
             let power = status::power();
-            changed |= power != app.power;
+            if power != app.power {
+                changed = true;
+                app.indicator_used[1] = Instant::now();
+            }
             app.power = power;
         }
         changed
@@ -5767,15 +5789,22 @@ fn paint_bar(bar: HWND) {
         let inactive_after = Duration::from_millis(XP_INACTIVE_AFTER_MS);
         let mut wake: Option<Instant> = None;
         let items: Vec<_> = all_keys.iter().enumerate().map(|(i, &key)| {
-            let Some(icon) = i.checked_sub(own.len()).map(|k| &icons[k]) else {
+            let (choice, system, order) = if let Some(icon) = i.checked_sub(own.len()).map(|k| &icons[k]) {
+                let order = if dragged_way { crate::tray_choice::order_of(icon) } else { None };
+                (crate::tray_choice::choice_of(icon), icon.is_volume(), order)
+            } else {
                 let (choice, order) = crate::tray_choice::own_choice(key);
-                return area::Item { system: true, choice: Some(choice), inactive: false, order: order.filter(|_| dragged_way) };
+                (Some(choice), true, order.filter(|_| dragged_way))
             };
-            let choice = crate::tray_choice::choice_of(icon);
-            let order = if dragged_way { crate::tray_choice::order_of(icon) } else { None };
-            let mut item = area::Item { choice, system: icon.is_volume(), inactive: false, order };
+            let mut item = area::Item { choice, system, inactive: false, order };
             if xp_style && !item.hidden(rule) && (area::Item { inactive: true, ..item }).hidden(rule) {
-                let goes = tray::active_since(key) + inactive_after;
+                let latest = match key {
+                    NETWORK_KEY => app.indicator_used[0],
+                    POWER_KEY => app.indicator_used[1],
+                    _ if system => tray::active_since(key).max(app.indicator_used[2]),
+                    _ => tray::active_since(key),
+                };
+                let goes = latest + inactive_after;
                 item.inactive = now >= goes;
                 if !item.inactive {
                     wake = Some(wake.map_or(goes, |w| w.min(goes)));
@@ -5783,27 +5812,34 @@ fn paint_bar(bar: HWND) {
             }
             item
         }).collect();
-        let (mut on_bar, hidden) = area::places(&items, rule, false);
+        let (mut on_bar, mut hidden) = area::places(&items, rule, false);
         app.tray_hidden_by_rule.clear();
         app.tray_hidden_by_rule.extend(hidden.iter().map(|&i| all_keys[i]));
         if hidden.len() != app.tray_hidden_count {
             app.tray_hidden_count = hidden.len();
             log(&format!("notification area: {} icon(s) hidden by the choices and the look's rule", hidden.len()));
         }
-        let open_until = app.xp_tray_seen + Duration::from_millis(bevel_core::tray_choice::XP_OPEN_FOR_MS);
-        if app.xp_tray_open && (hidden.is_empty() || !xp_style || now >= open_until) {
-            app.xp_tray_open = false;
-        }
-        let xp_open = xp_style && app.xp_tray_open;
-        if xp_open {
-            on_bar = (0..all_keys.len()).collect();
-            wake = Some(wake.map_or(open_until, |w| w.min(open_until)));
+        let off = area::take_switched_off(&items, rule, &mut hidden);
+        let arrow = xp_style && !hidden.is_empty();
+        let was_moving = app.xp_tray.travelling();
+        let reveal = if arrow && app.ours && !app.ending && idle::running() && !crate::started_again::CLOSING.load(Ordering::SeqCst) {
+            app.xp_tray.step(now, &mut on_bar, &mut hidden)
+        } else {
+            app.xp_tray = Default::default();
+            Default::default()
+        };
+        if reveal.moving {
+            // One frame at a time, and the regular tick as a fallback if no timer was available.
+            // SAFETY: our own window and timer.
+            if unsafe { SetTimer(bar, TRAY_SLIDE, SLIDE_MS, None) } == 0 {
+                wake = Some(now);
+            }
         }
         app.xp_tray_wake = if xp_style { wake } else { None };
         // Under the Vista style (2026-12-09) the system's icons stand last, apart from the programs'
         // (the Reference PC: the network, then the speaker; the battery after them, PROVISIONAL).
         let mut system_icons = 0;
-        if app.bar_style == theme::BarStyle::Vista {
+        let tray_shifted = if app.bar_style == theme::BarStyle::Vista {
             let rank = |i: usize| match all_keys[i] {
                 k if k == NETWORK_KEY => Some(0),
                 k if k == POWER_KEY => Some(2),
@@ -5813,21 +5849,30 @@ fn paint_bar(bar: HWND) {
             system.sort_by_key(|&i| rank(i));
             system_icons = system.len();
             on_bar = programs.into_iter().chain(system).collect();
-        }
-        let xp_arrow = (xp_style && !hidden.is_empty()).then_some(xp_open);
-        let hidden = if seven || (xp_style && !xp_open) { hidden } else { Vec::new() };
-        app.tray_hidden = hidden.iter().map(|&i| all_keys[i]).collect();
+            reveal.before_next(&on_bar, &hidden, |i| (rank(i), i))
+        } else {
+            reveal.before_next(&on_bar, &hidden, |i| i)
+        };
+        let hidden = if seven || xp_style { hidden } else { Vec::new() };
+        app.tray_hidden = hidden.iter().chain(&off).map(|&i| all_keys[i]).collect();
         let mut state = Bar {
             start_pressed,
             // Both XP and 7 draw hot/pressed artwork from the tracked pointer state (issue 25).
             pointer: app.pointer,
-            pointer_down: app.pointer_down,
+            pointer_down: if xp_style && app.pointer == Some(paint::PointerPart::TrayArrow) {
+                app.xp_arrow_pressed.is_some()
+            } else {
+                app.pointer_down
+            },
+            tray_pointer_x: Some(app.pointer_x),
             glow: app.glow.clone(),
             tasks,
             tray: on_bar.iter().map(|&i| all_pictures[i].clone()).collect(),
             tray_all_shown: hidden.is_empty(),
             tray_box_open: seven && crate::tray_box::is_open(),
-            xp_arrow,
+            xp_arrow: arrow.then_some(reveal.points_right),
+            tray_partial: reveal.partial,
+            tray_shifted,
             system_icons,
             // Show Clock off: no clock (and without icons, no well either).
             clock: if app.options.show_clock { app.clock.clone() } else { String::new() },
@@ -6105,7 +6150,8 @@ fn paint_bar(bar: HWND) {
         app.seven_drawn = if app.bar_style == theme::BarStyle::Seven { seven_row(app, &layout) } else { Vec::new() };
         app.shown_tasks = app.groups.iter().map(|g| g.windows.clone()).collect();
         app.layout = Some(layout);
-        (rects, well, moved.then_some(app.placed))
+        let settled = (was_moving && !reveal.moving && xp_style && app.tracking).then_some((x0, y0));
+        (rects, well, moved.then_some(app.placed), settled)
     });
     // SAFETY: see above.
     unsafe {
@@ -6116,8 +6162,18 @@ fn paint_bar(bar: HWND) {
     }
     // The Vista orb's rows above the bar follow its state (2026-12-09).
     crate::orb_cap::sync();
-    if let Some((rects, well, moved)) = painted {
+    if let Some((rects, well, moved, settled)) = painted {
         tray::set_screen_rects(rects);
+        // Once the arrow has passed under a stationary pointer, the tooltip belongs
+        // to the newly exposed icon. Do this once, after installing the final layout.
+        if let Some((left, top)) = settled {
+            let at = cursor();
+            let (x, y) = (at.x - left, at.y - top);
+            let inside = on_well(x, y) || on_tray_arrow(x, y);
+            with_app(|app| app.xp_tray.pointer(inside, Instant::now()));
+            set_hover(bar, hover_at(x, y));
+            set_pointer(bar, pointer_part_at(x, y));
+        }
         if let Some(placed) = moved {
             tray::place(placed, well);
         }
@@ -6559,8 +6615,12 @@ fn run_command(bar: HWND, code: usize, shift: bool) {
         BarCommand::TaskManager => window_list::launch(&bevel_winkit::shell::system_program("Taskmgr.exe")),
         // As the 7 box's "Customize..." line.
         BarCommand::CustomizeIcons => {
-            properties_window::open_settings_on(bevel_core::properties::Page::OwnTaskbar);
-            crate::notify_window::open::<true>();
+            if with_app(|app| app.seven_style()).unwrap_or(false) {
+                properties_window::open_settings_on(bevel_core::properties::Page::OwnTaskbar);
+                crate::notify_window::open::<true>();
+            } else {
+                crate::notify_window::open_for(std::ptr::null_mut());
+            }
         }
         // (Windows 7's opened its Libraries)
         BarCommand::OpenWindowsExplorer => {
@@ -7354,6 +7414,15 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
             show_settings_notice();
             return 0;
         }
+        WM_TIMER if wparam == TRAY_SLIDE => {
+            // Disarm before asking for a paint. A window not painted again needs no frames.
+            // SAFETY: our own window and timer.
+            unsafe { KillTimer(bar, TRAY_SLIDE) };
+            if idle::running() && !crate::started_again::CLOSING.load(Ordering::SeqCst) {
+                repaint();
+            }
+            return 0;
+        }
         WM_TIMER if wparam == SLIDE => {
             slide_step(bar);
             return 0;
@@ -7533,12 +7602,17 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
             let (x, y) = point(lparam);
             if on_tray_arrow(x, y) {
                 hide_tip(bar);
-                // XP's round arrow opens the area out, or closes it again (GitHub issue 13).
+                // XP and Vista stay pressed until release, in either direction.
                 if with_app(|app| matches!(app.bar_style, theme::BarStyle::Xp | theme::BarStyle::Vista)).unwrap_or(false) {
+                    arm_leave(bar);
                     with_app(|app| {
-                        app.xp_tray_open = !app.xp_tray_open;
-                        app.xp_tray_seen = Instant::now();
+                        app.xp_arrow_pressed = Some(app.bar_style);
+                        app.pointer = Some(paint::PointerPart::TrayArrow);
+                        app.pointer_x = app.bar_scale().old(x);
+                        app.xp_tray.pointer(true, Instant::now());
                     });
+                    // SAFETY: only our bar, until release or loss of capture.
+                    unsafe { SetCapture(bar) };
                     repaint();
                 } else if !box_was_open {
                     crate::tray_box::open(bar);
@@ -7691,9 +7765,7 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
             with_app(|app| {
                 let (ox, oy) = (app.bar_scale().old(x), app.bar_scale().old(y));
                 let over = |l: &BarLayout| l.well.contains(ox, oy) || l.tray_arrow.is_some_and(|r| r.contains(ox, oy));
-                if app.xp_tray_open && app.layout.as_ref().is_some_and(over) {
-                    app.xp_tray_seen = Instant::now();
-                }
+                app.xp_tray.pointer(app.layout.as_ref().is_some_and(over), Instant::now());
             });
             set_quick_hot(bar, quick_at(x, y));
             set_quick_hot_control(bar, match quick_part_at(x, y) {
@@ -7723,7 +7795,10 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
         }
         WM_MOUSELEAVE => {
-            with_app(|app| app.tracking = false);
+            with_app(|app| {
+                app.tracking = false;
+                app.xp_tray.pointer(false, Instant::now());
+            });
             set_hover(bar, None);
             set_pointer(bar, None);
             set_quick_hot(bar, None);
@@ -7733,6 +7808,13 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_LBUTTONUP => {
             let (x, y) = point(lparam);
             set_pointer_down(bar, false);
+            if let Some(pressed) = with_app(|app| app.xp_arrow_pressed.take()).flatten() {
+                let hit = on_tray_arrow(x, y);
+                with_app(|app| app.xp_tray.release(pressed, app.bar_style, hit, Instant::now()));
+                give_back_mouse(bar);
+                repaint();
+                return 0;
+            }
             // Under the 7 style, a notification icon dragged and let go: where it lands
             // (`tray_drag`, GitHub issue 13); its program hears no release.
             if crate::tray_drag::release(cursor()) {
@@ -7883,6 +7965,7 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
             // A drag that loses the mouse (another window took it) puts its button back.
             let (held, dragged) = with_app(|app| {
                 app.tray_pressed = None;
+                app.xp_arrow_pressed = None;
                 app.drag_from = None;
                 app.press_front = None;
                 let dragged = match app.press.take() {

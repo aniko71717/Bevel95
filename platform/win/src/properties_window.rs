@@ -241,8 +241,8 @@ pub fn open() {
 }
 
 /// Whether `window` (Taskbar Properties or the Start button's Properties) opens something else
-/// under the bar's style now (`bevel_core::dress`): Windows 7's own Taskbar tab under 7, Windows'
-/// own taskbar or Start settings under Vista (and the Start button's under 7): never 2000's pages
+/// under the bar's style now (`bevel_core::dress`): Windows 7's own Taskbar tab under 7, Vista's Taskbar and
+/// Notification Area tabs under Vista, Windows' own Start settings under both: never 2000's pages
 /// in another look's dress.
 fn elsewhere(window: bevel_core::dress::Window) -> bool {
     use bevel_core::dress::Dress;
@@ -256,6 +256,7 @@ fn open_on_or_instead(window: bevel_core::dress::Window) {
         return;
     }
     match crate::windows_own::dress(window) {
+        Dress::Vista if window == Window::TaskbarProperties => crate::vista_taskbar_window::open(),
         Dress::Becomes(Window::SevenTaskbar) => crate::seven_taskbar_window::open(),
         Dress::WindowsOwn(address) => crate::windows_own::open(address),
         _ => {}
@@ -362,8 +363,10 @@ fn close_one<const OWN: bool>() {
 /// Closes both windows (without applying anything), and first the window that Taskbar
 /// Properties' Remove... button opened over it.
 pub fn close() {
+    crate::notify_window::look_changed();
     crate::remove_window::close();
     crate::own_icons_window::close();
+    crate::vista_taskbar_window::close();
     kit::close::<PropertiesHost>();
     kit::close::<SettingsHost>();
 }
@@ -409,6 +412,7 @@ pub fn look_changed() {
     crate::appwiz_window::look_changed();
     crate::own_icons_window::look_changed();
     crate::notify_window::look_changed();
+    crate::vista_taskbar_window::close();
     follow_bar::<false>();
     follow_bar::<true>();
     // Windows 7's frame follows Aero, its colour and transparency (no change of look).
@@ -640,4 +644,3 @@ pub fn monitor_lines_changed(strength: bevel_core::monitor_lines::Strength) {
     kit::update::<PropertiesHost>(|h| h.form.props.values.monitor_lines = strength);
     kit::update::<SettingsHost>(|h| h.form.props.values.monitor_lines = strength);
 }
-

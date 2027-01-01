@@ -313,3 +313,43 @@ Windows cannot identify these icons. = Windows ne peut pas identifier ces icône
 
 # Notification area save error
 Could not save the icon settings. The previous file was kept. = Impossible d'enregistrer les paramètres des icônes. Le fichier précédent a été conservé.
+
+# Windows XP and Vista notification settings
+&Customize Notifications... = Personnal&iser les notifications...
+Taskbar and Start Menu Properties = Propriétés de la barre des tâches et du menu Démarrer
+Icons = Icônes
+You can keep the notification area uncluttered by hiding icons that you have not clicked recently. = Pour alléger la zone de notification, vous pouvez masquer les icônes sur lesquelles vous n'avez pas cliqué récemment.
+&Hide inactive icons = &Masquer les icônes inactives
+&Customize... = P&ersonnaliser...
+System icons = Icônes système
+Select which system icons to always show. = Sélectionnez les icônes système à toujours afficher.
+Cloc&k = &Horloge
+&Volume = &Volume
+&Network = &Réseau
+&Power = &Alimentation
+Taskbar = Barre des tâches
+Taskbar appearance = Apparence de la barre des tâches
+A&uto-hide the taskbar = &Masquer automatiquement la barre des tâches
+Keep the &taskbar on top of other windows = &Conserver la barre des tâches au-dessus des autres fenêtres
+&Group similar taskbar buttons = &Grouper les boutons similaires de la barre des tâches
+Show &Quick Launch = Afficher la barre de &lancement rapide
+&Show window previews (thumbnails) = A&fficher les aperçus des fenêtres (miniatures)
+How do I customize the taskbar? = Comment personnaliser la barre des tâches ?
+Customize Notifications = Personnaliser les notifications
+Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below. = Windows affiche les icônes des notifications actives et urgentes et masque celles des notifications inactives. Vous pouvez modifier ce comportement pour les éléments de la liste ci-dessous.
+Select an item, then choose its notification behavior: = Sélectionnez un élément, puis choisissez son comportement de notification :
+Name = Nom
+Behavior = Comportement
+Current Items = Éléments actuels
+Past Items = Éléments précédents
+&Restore Defaults = &Par défaut
+Hide when inactive = Masquer si inactif
+Always hide = Toujours masquer
+Always show = Toujours afficher
+&Customize Notification Icons... = Personnaliser les &icônes de notification...
+Customize Notification Icons = Personnaliser les icônes de notification
+Click an icon behavior to change it. = Cliquez sur le comportement d'une icône pour le modifier.
+Hide = Masquer
+Show = Afficher
+&Default Settings = Par &défaut
+Icon = Icône

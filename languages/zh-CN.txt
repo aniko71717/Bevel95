@@ -312,3 +312,43 @@ Windows cannot identify these icons. = Windows 无法识别这些图标。
 
 # Notification area save error
 Could not save the icon settings. The previous file was kept. = 无法保存图标设置。已保留原来的文件。
+
+# Windows XP and Vista notification settings
+&Customize Notifications... = 自定义通知(&C)...
+Taskbar and Start Menu Properties = 任务栏和开始菜单属性
+Icons = 图标
+You can keep the notification area uncluttered by hiding icons that you have not clicked recently. = 可以隐藏最近没有单击的图标，使通知区域保持整洁。
+&Hide inactive icons = 隐藏不活动的图标(&H)
+&Customize... = 自定义(&C)...
+System icons = 系统图标
+Select which system icons to always show. = 选择要始终显示的系统图标。
+Cloc&k = 时钟(&K)
+&Volume = 音量(&V)
+&Network = 网络(&N)
+&Power = 电源(&P)
+Taskbar = 任务栏
+Taskbar appearance = 任务栏外观
+A&uto-hide the taskbar = 自动隐藏任务栏(&U)
+Keep the &taskbar on top of other windows = 使任务栏保持在其他窗口的前端(&K)
+&Group similar taskbar buttons = 分组相似的任务栏按钮(&G)
+Show &Quick Launch = 显示快速启动(&Q)
+&Show window previews (thumbnails) = 显示窗口预览(缩略图)(&P)
+How do I customize the taskbar? = 如何自定义任务栏?
+Customize Notifications = 自定义通知
+Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below. = Windows 显示活动和紧急通知的图标，隐藏不活动的图标。您可以更改下列项目的这种行为。
+Select an item, then choose its notification behavior: = 请选择一个项目，然后选择其通知行为:
+Name = 名称
+Behavior = 行为
+Current Items = 当前项目
+Past Items = 过去的项目
+&Restore Defaults = 还原默认值(&R)
+Hide when inactive = 在不活动时隐藏
+Always hide = 总是隐藏
+Always show = 总是显示
+&Customize Notification Icons... = 自定义通知图标(&C)...
+Customize Notification Icons = 自定义通知图标
+Click an icon behavior to change it. = 单击图标的行为可更改该行为。
+Hide = 隐藏
+Show = 显示
+&Default Settings = 默认设置(&D)
+Icon = 图标

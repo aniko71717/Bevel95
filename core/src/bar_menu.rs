@@ -78,7 +78,7 @@ pub enum BarCommand {
     ShowDesktop,
     /// Windows' own Task Manager.
     TaskManager,
-    /// Customize notification icons (the clock's 7 menu): as the 7 box's "Customize..." line.
+    /// The clock's Customize command (XP, Vista and 7).
     CustomizeIcons,
     /// The Start orb's 7 menu (`seven_orb_menu`): Windows' own Explorer on its Libraries, and
     /// Taskbar Properties on its Start menu page.
@@ -472,11 +472,16 @@ impl BarMenu {
         }
         if self.clock {
             // 98 and 2000: first of the same group (win98- and win2000-truecolor-ql-barmenu-keyboard);
-            // 95, XP and Vista the same (PROVISIONAL: not captured). 7: its own two and a line.
+            // XP and Vista: both clock commands, followed by a line, as on 7.
             if self.style == BarStyle::Seven {
                 e.extend([command("&Adjust date/time", AdjustDateTime), command("&Customize notification icons", CustomizeIcons), None]);
             } else {
                 e.push(command("&Adjust Date/Time", AdjustDateTime));
+                if xp {
+                    e.extend([command("&Customize Notifications...", CustomizeIcons), None]);
+                } else if self.style == BarStyle::Vista {
+                    e.extend([command("&Customize Notification Icons...", CustomizeIcons), None]);
+                }
             }
         }
         e.extend([command(words.cascade, Cascade), command(words.rows, ShowStacked), command(words.columns, ShowSideBySide)]);
@@ -770,6 +775,18 @@ mod translated;
 mod tests {
     use super::*;
     use crate::paint::EntryKind;
+
+    #[test]
+    fn xp_and_vista_customize_from_the_clock_only() {
+        use crate::theme::BarStyle;
+        for (style, label) in [(BarStyle::Xp, "&Customize Notifications..."), (BarStyle::Vista, "&Customize Notification Icons...")] {
+            let bar = BarMenu::of(Era::Win2000, style);
+            assert!(!labels(&bar.menu()).iter().any(|entry| entry == label));
+            let clock = BarMenu { clock: true, ..bar };
+            assert_eq!(&labels(&clock.menu())[2..5], ["&Adjust Date/Time", label, "-"]);
+            assert_eq!(clock.entry(3), Some(BarEntry::Command(BarCommand::CustomizeIcons)));
+        }
+    }
 
     fn labels(m: &Menu) -> Vec<String> {
         m.entries

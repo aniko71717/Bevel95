@@ -3701,6 +3701,10 @@ fn xp_scenes() -> Vec<Scene> {    use bevel_core::paint::PointerPart;
         Scene { section, name: "winxp-bar-quick-launch-upscaled-200".into(), caption: "XP bar style at size 2 drawn upscaled: an icon under the pointer, its button from Quick Launch's 4x master (since 2026-12-08; the icons drawn at their final size by the bar, not here)", image: xp_bar_quick(2, Some(0), None, false, 8) },
         Scene { section, name: "winxp-bar-quick-launch-upscaled-200-pressed".into(), caption: "XP bar style at size 2 drawn upscaled: a Quick Launch icon held down, its button from the master's pressed frame", image: xp_bar_quick(2, Some(1), Some(1), false, 8) },
         Scene { section, name: "winxp-bar-quick-launch-upscaled-200-chevron".into(), caption: "XP bar style at size 2 drawn upscaled: the \u{bb} under the pointer, its button from the master (the glyph as the EXACT way enlarges it)", image: xp_bar_quick(40, None, None, true, 8) },
+        Scene { section, name: "winxp-bar-arrow-closed-150".into(), caption: "XP notification area, two icons hidden beside the clock", image: xp_bar_arrow_at(false, false, 6) },
+        Scene { section, name: "winxp-bar-arrow-open-150".into(), caption: "XP notification area, two icons revealed beside the clock", image: xp_bar_arrow_at(true, false, 6) },
+        Scene { section, name: "winxp-bar-arrow-closed-200".into(), caption: "XP notification area, two icons hidden beside the clock", image: xp_bar_arrow_at(false, false, 8) },
+        Scene { section, name: "winxp-bar-arrow-open-200".into(), caption: "XP notification area, two icons revealed beside the clock", image: xp_bar_arrow_at(true, false, 8) },
         Scene { section, name: "winxp-bar-arrow-upscaled-200-hot".into(), caption: "XP bar style at size 2 drawn upscaled: the round arrow, closed, under the pointer, from its 4x master (2026-12-08)", image: xp_bar_arrow_at(false, true, 8) },
         Scene { section, name: "winxp-bar-arrow-open-upscaled-200-hot".into(), caption: "XP bar style at size 2 drawn upscaled: the round arrow, open, under the pointer, from its 4x master", image: xp_bar_arrow_at(true, true, 8) },
         Scene { section, name: "winxp-bar-full".into(), caption: "XP bar style: four buttons sharing the room (147 each, as desktop-full)", image: xp_bar(full, false, "10:58 AM") },
@@ -3891,6 +3895,17 @@ fn xp_scenes() -> Vec<Scene> {    use bevel_core::paint::PointerPart;
     // 2026-12-15: the Vista style. Size 1 as it paints today (the reference for the future), and above
     // size 1 drawn sharp from its own masters (`vista_drawn = upscaled`, the default).
     let vsection = "Windows Vista (bar style)";
+    vista_notification_scenes(&mut scenes, vsection);
+    for (q, label) in [(4, "1"), (6, "1-5"), (8, "2")] {
+        for (open, state) in [(false, "closed"), (true, "open")] {
+            scenes.push(Scene {
+                section: vsection,
+                name: format!("vista-tray-arrow-{state}-{label}"),
+                caption: "Vista notification area, the arrow and two system icons beside the clock",
+                image: vista_arrow_scene(q, open),
+            });
+        }
+    }
     scenes.push(Scene { section: vsection, name: "vista-bar-1".into(), caption: "Vista bar at size 1 as painted today (made-up names): Quick Launch with Show desktop under the pointer, a button in front, a group of two, a flashing one, two notification icons behind the arrow, the clock; the orb's rows above the bar (its own window) over a made-up backdrop", image: vista_bar_scene(4, None, false) });
     scenes.push(Scene { section: vsection, name: "vista-start-menu-1".into(), caption: "Vista's Start menu at size 1 as painted today over a made-up backdrop (made-up names; the user \"User\"; Documents under the pointer)", image: vista_menu_scene(4) });
     for (q, label) in [(4, "1"), (8, "2")] {
@@ -5164,6 +5179,35 @@ fn vista_bar_state(pointer: Option<paint::PointerPart>, down: bool, open: bool) 
     }
 }
 
+fn vista_bar_picture(quarters: i32, bar: &Bar) -> Framebuffer {
+    let theme = &bevel_core::theme::WINVISTA;
+    let (regular, bold) = (load_font(theme, false), load_font(theme, true));
+    let fonts = Fonts { regular: &regular, bold: &bold };
+    let scale = Scale::from_quarters(quarters);
+    let mut bar_fb = Framebuffer::new(640, bevel_core::vista::H, 0);
+    if quarters == 4 {
+        paint::paint_bar(&mut bar_fb, theme, &fonts, bar);
+        bar_fb
+    } else {
+        let (_, rec) = bevel_core::vista4::bar::record(|| paint::paint_bar(&mut bar_fb, theme, &fonts, bar));
+        bevel_core::vista4::bar::upscale(&rec.expect("the Vista bar was recorded"), scale, bevel_core::seven4::bar::Letters::Smooth)
+    }
+}
+
+/// Vista's arrow with one icon hidden or revealed. The two system icons stay next to the clock.
+fn vista_arrow_scene(quarters: i32, open: bool) -> Framebuffer {
+    let mut bar = vista_bar_state(None, false, false);
+    bar.xp_arrow = Some(open);
+    bar.system_icons = 2;
+    bar.tray.insert(0, Some(icon(&DOCUMENT, 1)));
+    if open {
+        bar.tray.insert(0, Some(icon(&MAIL, 1)));
+    }
+    let picture = vista_bar_picture(quarters, &bar);
+    let w = Scale::from_quarters(quarters).len(200);
+    part_of(&picture, Rect::new(picture.width - w, 0, w, picture.height))
+}
+
 /// A made-up backdrop: tilted bands of four colours.
 fn bands_at(x: i32, y: i32, cell: i32) -> u32 {
     [rgb(0x3A6EA5), rgb(0xE8C547), rgb(0x2D8A4E), rgb(0xB03A48)][((x + y / 2) / cell.max(1)) as usize % 4]
@@ -5178,19 +5222,9 @@ fn vista_bar_scene(quarters: i32, pointer: Option<paint::PointerPart>, down: boo
 }
 
 fn vista_bar_scene_open(quarters: i32, pointer: Option<paint::PointerPart>, down: bool, open: bool) -> Framebuffer {
-    let theme = &bevel_core::theme::WINVISTA;
-    let (regular, bold) = (load_font(theme, false), load_font(theme, true));
-    let fonts = Fonts { regular: &regular, bold: &bold };
     let scale = Scale::from_quarters(quarters);
     let bar = vista_bar_state(pointer, down, open);
-    let mut bar_fb = Framebuffer::new(640, bevel_core::vista::H, 0);
-    let pic = if quarters == 4 {
-        paint::paint_bar(&mut bar_fb, theme, &fonts, &bar);
-        bar_fb
-    } else {
-        let (_, rec) = bevel_core::vista4::bar::record(|| paint::paint_bar(&mut bar_fb, theme, &fonts, &bar));
-        bevel_core::vista4::bar::upscale(&rec.expect("the Vista bar was recorded"), scale, bevel_core::seven4::bar::Letters::Smooth)
-    };
+    let pic = vista_bar_picture(quarters, &bar);
     let cap_h = scale.len(bevel_core::vista::ORB_TOP_H);
     let top = cap_h + scale.len(6);
     let mut screen = Framebuffer::new(pic.width, top + pic.height, 0);
@@ -8421,4 +8455,87 @@ fn make_xp_upscaled_pictures() {
         side.blit(&u, e.width + 16, 0);
         write_png(&dir.join(format!("start-menu-{size}-exact-left-upscaled-right.png")), &side);
     }
+}
+
+/// Vista Basic's own notification settings. These examples contain made-up
+/// names and no icons read from the computer running the tests.
+fn vista_notification_scenes(scenes: &mut Vec<Scene>, section: &'static str) {
+    use bevel_core::aero_controls::Glass;
+    use bevel_core::kit::{Form, Key, Mods};
+    use bevel_core::seven::framed::SevenFramed;
+    use bevel_core::tray_choice::Choice;
+    use bevel_core::vista_taskbar::{Page, Part, Settings, VistaTaskbarWindow};
+    use bevel_core::xp_notify::{Row, XpNotifyWindow};
+    let glass = || Glass {
+        glass: Framebuffer::new(1, 1, rgb(0x6F8DB4)),
+        at: (0, 107),
+        screen: (800, 600),
+        basic: true,
+        active: true,
+        vista: true,
+    };
+    fn add<F: Form>(scenes: &mut Vec<Scene>, section: &'static str, name: &str, caption: &'static str, form: &mut F) {
+        let f = Fonts {
+            regular: bevel_core::text::tahoma_cleartype(false),
+            bold: bevel_core::text::tahoma_cleartype(true),
+        };
+        form.layout(&f);
+        bevel_core::aero_controls::set_upscaled(true);
+        bevel_core::aero_controls::set_vista_upscaled(true);
+        for (quarters, label) in [(4, "1"), (6, "1-5"), (8, "2")] {
+            let image = host_picture(form.frame_glass().cloned(), form.size(), Scale::from_quarters(quarters), |fb| {
+                form.paint(fb, &bevel_core::theme::VISTA_DIALOGS, &f)
+            });
+            scenes.push(Scene { section, name: format!("{name}-{label}"), caption, image });
+        }
+    }
+    let values = Settings {
+        auto_hide: false,
+        top: true,
+        group: true,
+        quick: true,
+        hide: true,
+        clock: true,
+        system: [Some(true), Some(true), None],
+    };
+    let mut sheet = VistaTaskbarWindow::new(values, glass());
+    add(
+        scenes,
+        section,
+        "vista-taskbar-properties",
+        "Vista Basic, Taskbar Properties with Quick Launch and grouping on",
+        &mut sheet,
+    );
+    sheet.press(Some(Part::Tab(Page::Notification)), 0, 0);
+    sheet.set_focus(Part::Hide);
+    sheet.show_keys();
+    add(
+        scenes,
+        section,
+        "vista-notification-area",
+        "Vista Basic, Notification Area with Hide inactive icons on, Volume and Network available and Power unavailable",
+        &mut sheet,
+    );
+    let rows = vec![
+        (
+            Row { name: "Desktop".into(), picture: Some(bevel_core::vista::show_desktop_picture()), current: true },
+            Choice::Default,
+        ),
+        (
+            Row { name: "Bevel95".into(), picture: Some(bevel_core::bevel_icon::icon(16)), current: true },
+            Choice::Default,
+        ),
+        (Row { name: "Mail".into(), picture: None, current: false }, Choice::Hide),
+    ];
+    let mut w = SevenFramed::new(XpNotifyWindow::vista(Era::Win2000, rows), Some(glass())).with_vista_sheet_icon();
+    w.key(Key::Home, Mods::default());
+    w.key(Key::Down, Mods::default());
+    w.key(Key::F4, Mods::default());
+    add(
+        scenes,
+        section,
+        "vista-customize-notification-icons",
+        "Vista Basic, Customize Notification Icons with the second icon's list open",
+        &mut w,
+    );
 }

@@ -1,46 +1,66 @@
-//! Windows XP's Customize Notifications (GitHub issue 13), under the XP style: Taskbar Properties'
-//! Customize... (beside Hide inactive icons) opens it, as Bevel95 Settings' Customize... does there.
-//! Drawn as a classic dialog of the control kit, which XP's frame and Luna's controls dress (as XP
-//! dressed its own windows).
-//!
-//! As XP had it: two lines of words, "Select an item, then choose its notification behavior:", a list
-//! with the columns Name and Behavior holding "Current Items" (the icons there now, each named by its
-//! tooltip as XP named them) and "Past Items" (remembered icons whose program is not running), each
-//! row's behavior one of XP's three: Hide when inactive (the rule), Always hide, Always show. The
-//! selected row's Behavior is a drop-down list; Restore Defaults puts every row back to Hide when
-//! inactive; OK keeps the changes, Cancel forgets them. Sizes and places are Bevel95's own, from
-//! memory of XP's window (PROVISIONAL: no capture of it from the owner's XP exists).
+//! XP's Customize Notifications and Vista's Customize Notification Icons. Shared choices, keyboard
+//! and scrolling, each system's own drawing. Measures below are from XP SP3 (2026-12-31), in kit
+//! coordinates, before Luna adds seven rows above the client. The window on screen is 354 × 422.
+//! A row keeps its original index even when grouped with other current or past items.
+
+mod vista;
 
 use crate::dialog::{self, TitleButtons};
 use crate::fb::{Framebuffer, Icon, Rect};
 use crate::kit::{Effect, Form, Key, Mods, Press};
-use crate::text::Fonts;
+use crate::language::tr;
+use crate::scroll::ScrollBar;
+use crate::text::{self, Fonts};
 use crate::theme::{Era, Theme, rgb};
 use crate::tray_choice::Choice;
 use crate::window::{self, TitleButton};
 
 pub const TITLE: &str = "Customize Notifications";
 
-const WIDTH: i32 = 392;
-const MARGIN: i32 = 11;
-const TEXT: [&str; 2] = ["Windows displays icons for active and urgent notifications, and hides", "inactive ones. You can change this behavior for items in the list below."];
-const SELECT: &str = "Select an item, then choose its notification behavior:";
-/// The list: its header, then rows of `ROW_H`.
-const LIST: Rect = Rect::new(MARGIN, 82, WIDTH - 2 * MARGIN, 214);
-const HEADER_H: i32 = 17;
-const ROW_H: i32 = 18;
-/// The Behavior column's left edge, from the list's.
-const BEHAVIOR_X: i32 = 228;
+#[derive(Clone, Copy)]
+struct Layout {
+    width: i32,
+    height: i32,
+    list: Rect,
+    header_h: i32,
+    row_h: i32,
+    /// From the left edge of the list's interior to the start of the second column.
+    behavior_x: i32,
+    restore: Rect,
+    ok: Rect,
+    cancel: Rect,
+}
+
+const XP: Layout = Layout {
+    width: 354,
+    height: 415,
+    list: Rect::new(12, 103, 330, 208),
+    header_h: 21,
+    row_h: 18,
+    behavior_x: 186,
+    restore: Rect::new(249, 328, 93, 23),
+    ok: Rect::new(186, 380, 75, 23),
+    cancel: Rect::new(267, 380, 75, 23),
+};
 const CHOICES: [Choice; 3] = [Choice::Default, Choice::Hide, Choice::Show];
-const BUTTON_W: i32 = 75;
-const BUTTON_H: i32 = 23;
+const CHOICE_H: i32 = 13;
+
+fn intro() -> &'static str {
+    tr(
+        "Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below.",
+    )
+}
+
+fn instruction() -> &'static str {
+    tr("Select an item, then choose its notification behavior:")
+}
 
 /// XP's words for a behavior.
 pub fn behavior(choice: Choice) -> &'static str {
     match choice {
-        Choice::Default => "Hide when inactive",
-        Choice::Hide => "Always hide",
-        Choice::Show => "Always show",
+        Choice::Default => tr("Hide when inactive"),
+        Choice::Hide => tr("Always hide"),
+        Choice::Show => tr("Always show"),
     }
 }
 
@@ -54,6 +74,11 @@ pub enum Part {
     /// The selected row's Behavior drop-down, and a choice of its open list.
     Behavior,
     Choice(usize),
+    ScrollUp,
+    ScrollDown,
+    ScrollPageUp,
+    ScrollPageDown,
+    ScrollThumb,
     RestoreDefaults,
     Ok,
     Cancel,
@@ -83,11 +108,15 @@ pub struct XpNotifyWindow {
     /// Each row's behavior now, and as it opened.
     pub choices: Vec<Choice>,
     pub opened: Vec<Choice>,
+    vista: bool,
+    metrics: Layout,
     lines: Vec<Line>,
     /// The selected row (an index into `rows`).
     sel: Option<usize>,
     top: usize,
     open: bool,
+    /// Index into CHOICES while the list is open. Esc discards a tentative change.
+    highlight: usize,
     focus: Part,
     pressed: Option<Part>,
     active: bool,
@@ -98,24 +127,38 @@ impl XpNotifyWindow {
     pub fn new(era: Era, rows: Vec<(Row, Choice)>) -> XpNotifyWindow {
         let choices: Vec<Choice> = rows.iter().map(|&(_, c)| c).collect();
         let rows: Vec<Row> = rows.into_iter().map(|(r, _)| r).collect();
-        let mut lines = vec![Line::Heading(true)];
-        lines.extend((0..rows.len()).filter(|&i| rows[i].current).map(Line::Row));
-        lines.push(Line::Heading(false));
-        lines.extend((0..rows.len()).filter(|&i| !rows[i].current).map(Line::Row));
+        let mut lines = Vec::new();
+        for current in [true, false] {
+            if rows.iter().any(|r| r.current == current) {
+                lines.push(Line::Heading(current));
+                lines.extend((0..rows.len()).filter(|&i| rows[i].current == current).map(Line::Row));
+            }
+        }
         XpNotifyWindow {
             era,
             opened: choices.clone(),
             choices,
+            vista: false,
+            metrics: XP,
             lines,
             sel: None,
             top: 0,
             open: false,
+            highlight: 0,
             focus: Part::List,
             pressed: None,
             active: true,
             keys: false,
             rows,
         }
+    }
+
+    pub fn vista(era: Era, rows: Vec<(Row, Choice)>) -> Self {
+        Self { vista: true, metrics: vista::LAYOUT, ..Self::new(era, rows) }
+    }
+
+    fn places(&self) -> Layout {
+        self.metrics
     }
 
     /// The rows whose behavior differs from what it was when the window opened.
@@ -128,14 +171,65 @@ impl XpNotifyWindow {
         self.sel
     }
 
-    fn visible() -> usize {
-        ((LIST.h - 2 - HEADER_H) / ROW_H) as usize
+    fn line_height(&self, line: Line) -> i32 {
+        match line {
+            Line::Row(_) => self.metrics.row_h,
+            Line::Heading(_) if self.vista => vista::HEADING_H + if self.lines.first() == Some(&line) { 0 } else { 2 },
+            Line::Heading(_) => 31,
+        }
+    }
+
+    /// Headings have more space below them than rows. Count complete lines, including
+    /// backwards from a requested row to keep it visible when moving down by keyboard.
+    fn fit<'a>(&self, lines: impl Iterator<Item = &'a Line>) -> usize {
+        let mut room = self.metrics.list.h - 2 - self.metrics.header_h;
+        lines
+            .take_while(|&&l| {
+                room -= self.line_height(l);
+                room >= 0
+            })
+            .count()
+    }
+
+    fn visible(&self) -> usize {
+        self.fit(self.lines[self.top..].iter())
+    }
+
+    fn scroll(&self) -> Option<ScrollBar> {
+        let page = self.fit(self.lines.iter().rev());
+        let inside = self.metrics.list.inset(1, 1, 1, 1);
+        (self.lines.len() > page).then(|| ScrollBar {
+            bar: Rect::new(inside.right() - 16, inside.y, 16, inside.h),
+            total: self.lines.len(),
+            page,
+        })
+    }
+
+    fn scroll_to(&mut self, top: usize) {
+        self.open = false;
+        self.top = self.scroll().map_or(0, |s| top.min(s.total - s.page));
+    }
+
+    fn paint_scroll(&self, fb: &mut Framebuffer, theme: &Theme) {
+        if let Some(scroll) = self.scroll() {
+            scroll.paint(
+                fb,
+                &theme.colors,
+                self.top,
+                self.pressed == Some(Part::ScrollUp),
+                self.pressed == Some(Part::ScrollDown),
+            );
+        }
     }
 
     fn line_rect(&self, k: usize) -> Option<Rect> {
-        let inside = LIST.inset(1, 1, 1, 1);
-        (k >= self.top && k < self.top + Self::visible() && k < self.lines.len())
-            .then(|| Rect::new(inside.x, inside.y + HEADER_H + (k - self.top) as i32 * ROW_H, inside.w, ROW_H))
+        if !(self.top..self.top + self.visible()).contains(&k) {
+            return None;
+        }
+        let m = self.places();
+        let inside = m.list.inset(1, 1, if self.scroll().is_some() { 17 } else { 1 }, 1);
+        let offset: i32 = self.lines[self.top..k].iter().map(|&l| self.line_height(l)).sum();
+        Some(Rect::new(inside.x, inside.y + m.header_h + offset, inside.w, self.line_height(self.lines[k])))
     }
 
     fn line_of(&self, row: usize) -> Option<usize> {
@@ -148,98 +242,111 @@ impl XpNotifyWindow {
         if let Some(k) = self.line_of(row) {
             if k < self.top {
                 self.top = k;
-            } else if k >= self.top + Self::visible() {
-                self.top = k + 1 - Self::visible();
+            } else if k >= self.top + self.visible() {
+                self.top = k + 1 - self.fit(self.lines[..=k].iter().rev());
             }
         }
     }
 
-    /// The selected row's Behavior field (shown only while its row is on view).
+    /// XP reserved the scrollbar's space even in a short list. The combo extends
+    /// three pixels into the next row and its open list covers later rows.
     fn behavior_rect(&self) -> Option<Rect> {
         let r = self.line_rect(self.line_of(self.sel?)?)?;
-        Some(Rect::new(r.x + BEHAVIOR_X, r.y, r.w - BEHAVIOR_X, r.h))
+        let (right, height) = if self.vista { (vista::FIELD_RIGHT, vista::FIELD_H) } else { (18, 21) };
+        let x = r.x + self.metrics.behavior_x;
+        Some(Rect::new(x, r.y, r.right().min(self.metrics.list.right() - 1 - right) - x, height))
     }
 
     fn choice_rect(&self, i: usize) -> Option<Rect> {
         let field = self.behavior_rect()?;
-        let below = field.bottom() + 3 * ROW_H <= LIST.bottom() + 40;
-        let y0 = if below { field.bottom() } else { field.y - 3 * (ROW_H - 2) };
-        Some(Rect::new(field.x, y0 + i as i32 * (ROW_H - 2), field.w, ROW_H - 2))
+        let h = CHOICES.len() as i32 * CHOICE_H + 2;
+        // Open upward near the bottom so the list and Restore Defaults never overlap.
+        let y = if field.bottom() + h <= self.metrics.restore.y { field.bottom() } else { field.y - h };
+        Some(Rect::new(field.x + 1, y + 1 + i as i32 * CHOICE_H, field.w - 2, CHOICE_H))
     }
 
-    fn buttons_y(&self) -> i32 {
-        LIST.bottom() + 8
-    }
-
-    fn set_choice(&mut self, c: Choice) {
-        if let Some(row) = self.sel {
-            self.choices[row] = c;
+    fn toggle_choices(&mut self) {
+        if self.open {
+            self.close_open_list(true);
+        } else if let Some(row) = self.sel {
+            self.select(row);
+            self.highlight = CHOICES.iter().position(|&c| c == self.choices[row]).unwrap_or(0);
+            self.open = true;
         }
-        self.open = false;
     }
 
-    fn paint_list(&self, fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts) {
+    fn restore_label(&self) -> &'static str {
+        if self.vista { tr("&Default Settings") } else { tr("&Restore Defaults") }
+    }
+
+    fn paint_list(&self, fb: &mut Framebuffer, theme: &Theme) {
         let c = &theme.colors;
-        let font = fonts.regular;
-        let inside = dialog::well(fb, LIST, c);
-        let inside = if c.luna { inside } else { LIST.inset(2, 2, 2, 2) };
-        // The header: XP's Header items (light, three rows of shade at the bottom; PROVISIONAL).
-        let header = Rect::new(inside.x, inside.y, inside.w, HEADER_H);
+        let font = text::ms_sans_serif();
+        let m = self.places();
+        let inside = dialog::well(fb, m.list, c);
+        let header = Rect::new(inside.x, inside.y, inside.w, m.header_h - 1);
+        let divider = m.list.x + 1 + m.behavior_x;
+        let end = m.list.right() - 19;
         fb.fill(header, rgb(0xEBEADB));
+        fb.fill(Rect::new(end, header.y, 17, header.h), rgb(0xEEEAD8));
         for (dy, shade) in [(3, 0xE2DECD), (2, 0xD6D2C2), (1, 0xCBC7B8)] {
-            fb.fill(Rect::new(header.x, header.bottom() - dy, header.w, 1), rgb(shade));
+            fb.hline(header.x, header.bottom() - dy, header.w, rgb(shade));
         }
-        fb.fill(Rect::new(header.x + BEHAVIOR_X - 1, header.y + 3, 1, HEADER_H - 7), rgb(0xACA899));
-        font.draw(fb, header.x + 6, header.y + 3, "Name", c.text);
-        font.draw(fb, header.x + BEHAVIOR_X + 5, header.y + 3, "Behavior", c.text);
-        let focused = self.focus == Part::List || self.focus == Part::Behavior;
-        for k in self.top..(self.top + Self::visible()).min(self.lines.len()) {
-            let Some(r) = self.line_rect(k) else { continue };
+        for x in [divider, end] {
+            fb.fill(Rect::new(x - 2, header.y + 3, 1, 13), rgb(0xC7C5B2));
+            fb.fill(Rect::new(x - 1, header.y + 3, 1, 13), rgb(0xFFFFFF));
+        }
+        font.draw(fb, header.x + 9, header.y + 3, tr("Name"), c.text);
+        font.draw(fb, divider + 9, header.y + 3, tr("Behavior"), c.text);
+        for k in self.top..self.top + self.visible() {
+            let Some(r) = self.line_rect(k) else { break };
             match self.lines[k] {
                 Line::Heading(current) => {
-                    let word = if current { "Current Items" } else { "Past Items" };
-                    fonts.bold.draw(fb, r.x + 6, r.y + 3, word, c.text);
+                    let word = if current { tr("Current Items") } else { tr("Past Items") };
+                    text::ms_sans_serif_bold().draw(fb, r.x + 15, r.y + 3, word, c.text);
+                    // XP's group rule fades from 3D95FF into the white list over 300 pixels.
+                    for dx in 0..300_u32 {
+                        // Truncate the step at 16 fractional bits, as in the measured centre pixel.
+                        let fade = |delta: u32| ((delta << 16) / 300 * dx) >> 16;
+                        let color = 0x3D95FF + (fade(194) << 16) + (fade(106) << 8);
+                        fb.set(r.x + 1 + dx as i32, r.y + 18, rgb(color));
+                    }
                 }
                 Line::Row(i) => {
                     let row = &self.rows[i];
                     let selected = self.sel == Some(i);
-                    let ink = if selected && focused && self.active { c.menu_highlight_text } else { c.text };
-                    if selected {
-                        let back = if focused && self.active { c.menu_highlight } else { c.face };
-                        fb.fill(Rect::new(r.x, r.y, BEHAVIOR_X - 1, r.h), back);
+                    let focused = self.focus == Part::List && self.active && !self.open;
+                    let ink = if selected && focused { c.menu_highlight_text } else { c.text };
+                    if selected && !self.open {
+                        let field = Rect::new(r.x + 21, r.y, m.behavior_x - 21, r.h - 1);
+                        fb.fill(field, if focused { crate::luna_controls::SELECTION } else { c.face });
                     }
                     if let Some(p) = &row.picture {
-                        fb.draw_icon(p, r.x + 4, r.y + 1);
+                        fb.draw_icon(p, r.x + 5, r.y);
                     }
-                    let name = font.elide(&row.name, BEHAVIOR_X - 30);
-                    font.draw(fb, r.x + 24, r.y + 3, &name, ink);
+                    let name = font.elide(&row.name, m.behavior_x - 27);
+                    font.draw(fb, r.x + 23, r.y + 2, &name, ink);
                     if !selected {
-                        font.draw(fb, r.x + BEHAVIOR_X + 5, r.y + 3, behavior(self.choices[i]), c.text);
+                        font.draw(fb, divider + 6, r.y + 2, behavior(self.choices[i]), c.text);
                     }
                 }
             }
         }
-        // The selected row's Behavior: a drop-down list, open or not.
-        if let Some(field) = self.behavior_rect() {
-            let box_r = Rect::new(field.x, field.y, field.w, field.h);
-            let inner = dialog::well(fb, box_r, c);
-            let text_r = if c.luna { inner } else { box_r.inset(2, 2, 2, 2) };
-            let button = Rect::new(text_r.right() - 16, text_r.y, 16, text_r.h);
-            dialog::drop_down(fb, button, c, self.open);
-            let row = self.sel.unwrap_or(0);
-            font.draw(fb, text_r.x + 3, text_r.y + 2, behavior(self.choices[row]), c.text);
-            if self.open {
-                let frame = Rect::new(field.x, self.choice_rect(0).map_or(field.bottom(), |r| r.y), field.w, 3 * (ROW_H - 2) + 2);
-                fb.fill(frame, rgb(0x000000));
-                fb.fill(frame.inset(1, 1, 1, 1), rgb(0xFFFFFF));
+        self.paint_scroll(fb, theme);
+        if let (Some(row), Some(field)) = (self.sel, self.behavior_rect()) {
+            dialog::well(fb, field, c);
+            let button = Rect::new(field.right() - 19, field.y + 1, 18, field.h - 2);
+            dialog::drop_down(fb, button, c, false);
+            font.draw(fb, field.x + 4, field.y + 4, behavior(self.choices[row]), c.text);
+            if self.open
+                && let Some(first) = self.choice_rect(0)
+            {
+                fb.fill(Rect::new(field.x, first.y - 1, field.w, 3 * CHOICE_H + 2), c.text);
                 for (i, &ch) in CHOICES.iter().enumerate() {
                     let Some(r) = self.choice_rect(i) else { continue };
-                    let r = Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h);
-                    let on = ch == self.choices[row];
-                    if on {
-                        fb.fill(r, c.menu_highlight);
-                    }
-                    font.draw(fb, r.x + 2, r.y + 2, behavior(ch), if on { c.menu_highlight_text } else { c.text });
+                    let on = i == self.highlight;
+                    fb.fill(r, if on { crate::luna_controls::SELECTION } else { c.window });
+                    font.draw(fb, r.x + 2, r.y, behavior(ch), if on { c.menu_highlight_text } else { c.text });
                 }
             }
         }
@@ -250,29 +357,62 @@ impl Form for XpNotifyWindow {
     type Part = Part;
 
     fn title(&self) -> &str {
-        TITLE
+        if self.vista { tr("Customize Notification Icons") } else { tr(TITLE) }
     }
     fn size(&self) -> (i32, i32) {
-        (WIDTH, self.buttons_y() + BUTTON_H + 10)
+        (self.metrics.width, self.metrics.height)
     }
-    fn layout(&mut self, _fonts: &Fonts) {}
+
+    fn layout(&mut self, fonts: &Fonts) {
+        if self.vista {
+            return self.layout_vista(fonts);
+        }
+        let font = text::ms_sans_serif();
+        let mut m = XP;
+        // XP drew this dialog in MS Sans Serif on the Reference PC. The host's
+        // Tahoma changes all the glyphs and even the breaks in the introduction.
+        // Keep the three lines and the button positions for English. Give longer translations
+        // room without changing the size or proportions of any letters.
+        let widest = CHOICES.iter().map(|&c| font.measure(behavior(c))).max().unwrap_or_default();
+        let field = (widest + 24).max(font.measure(tr("Behavior")) + 16);
+        let mut extra = (field - 124).max(font.measure(instruction()) - m.list.w).max(0);
+        while extra < 130 && dialog::wrap(font, intro(), m.list.w + extra).len() > 3 {
+            extra += 8;
+        }
+        m.width += extra;
+        m.list.w += extra;
+        m.behavior_x += extra - (field - 124).max(0);
+        let button_w = (font.measure_label(self.restore_label()) + 12).max(m.restore.w);
+        m.restore.x = m.restore.right() + extra - button_w;
+        m.restore.w = button_w;
+        m.ok.x += extra;
+        m.cancel.x += extra;
+        self.metrics = m;
+    }
 
     fn paint(&self, fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts) {
+        if self.vista {
+            return self.paint_vista(fb, theme, fonts);
+        }
         let c = &theme.colors;
-        let font = fonts.regular;
+        let font = text::ms_sans_serif();
         let held = |p: Part| self.pressed == Some(p);
         let buttons = TitleButtons {
             help: self.rect(Part::TitleHelp).map(|r| (r, held(Part::TitleHelp))),
             close: self.rect(Part::TitleClose).map(|r| (r, held(Part::TitleClose))),
         };
-        dialog::window_frame(fb, theme, fonts, self.era, TITLE, &buttons);
-        for (k, line) in TEXT.iter().enumerate() {
-            font.draw(fb, MARGIN, 34 + 13 * k as i32, line, c.text);
+        dialog::window_frame(fb, theme, fonts, self.era, self.title(), &buttons);
+        let list = self.metrics.list;
+        for (k, line) in dialog::wrap(font, intro(), list.w).iter().enumerate() {
+            font.draw(fb, list.x, 32 + 13 * k as i32, line, c.text);
         }
-        font.draw(fb, MARGIN, 66, SELECT, c.text);
-        self.paint_list(fb, theme, fonts);
-        let default = if matches!(self.focus, Part::Ok | Part::Cancel | Part::RestoreDefaults) { self.focus } else { Part::Ok };
-        for (part, label) in [(Part::RestoreDefaults, "&Restore Defaults"), (Part::Ok, "OK"), (Part::Cancel, "Cancel")] {
+        font.draw(fb, list.x, 87, instruction(), c.text);
+        self.paint_list(fb, theme);
+        let default =
+            if matches!(self.focus, Part::Ok | Part::Cancel | Part::RestoreDefaults) { self.focus } else { Part::Ok };
+        for (part, label) in
+            [(Part::RestoreDefaults, self.restore_label()), (Part::Ok, tr("OK")), (Part::Cancel, tr("Cancel"))]
+        {
             let Some(r) = self.rect(part) else { continue };
             let focused = self.focus == part && self.keys && self.active;
             dialog::push_button(fb, theme, font, r, label, part == default, held(part), focused, true, self.keys);
@@ -280,15 +420,21 @@ impl Form for XpNotifyWindow {
     }
 
     fn rect(&self, part: Part) -> Option<Rect> {
-        let right = WIDTH - MARGIN;
-        let y = self.buttons_y();
+        let m = self.places();
+        let scroll = || self.scroll().map(|s| s.rects(self.top));
         Some(match part {
-            Part::TitleHelp => window::title_button_rect(WIDTH, TitleButton::Help),
-            Part::TitleClose => window::title_button_rect(WIDTH, TitleButton::Close),
-            Part::RestoreDefaults => Rect::new(MARGIN, y, 100, BUTTON_H),
-            Part::Cancel => Rect::new(right - BUTTON_W, y, BUTTON_W, BUTTON_H),
-            Part::Ok => Rect::new(right - 2 * BUTTON_W - 6, y, BUTTON_W, BUTTON_H),
-            Part::List => LIST,
+            Part::TitleHelp if self.vista => return None,
+            Part::TitleHelp => window::title_button_rect(m.width, TitleButton::Help),
+            Part::TitleClose => window::title_button_rect(m.width, TitleButton::Close),
+            Part::RestoreDefaults => m.restore,
+            Part::Cancel => m.cancel,
+            Part::Ok => m.ok,
+            Part::List => m.list,
+            Part::ScrollUp => scroll()?.up,
+            Part::ScrollDown => scroll()?.down,
+            Part::ScrollPageUp => scroll()?.page_up,
+            Part::ScrollPageDown => scroll()?.page_down,
+            Part::ScrollThumb => scroll()?.thumb,
             Part::Line(k) => return self.line_rect(k),
             Part::Behavior => return self.behavior_rect(),
             Part::Choice(i) if self.open && i < CHOICES.len() => return self.choice_rect(i),
@@ -299,9 +445,11 @@ impl Form for XpNotifyWindow {
     fn hit(&self, x: i32, y: i32) -> Option<Part> {
         let choices = (0..CHOICES.len()).map(Part::Choice);
         let fixed = [Part::TitleHelp, Part::TitleClose, Part::RestoreDefaults, Part::Ok, Part::Cancel, Part::Behavior];
+        let scroll = [Part::ScrollUp, Part::ScrollDown, Part::ScrollPageUp, Part::ScrollPageDown, Part::ScrollThumb];
         choices
             .chain(fixed)
-            .chain((self.top..self.lines.len()).map(Part::Line))
+            .chain(scroll)
+            .chain((self.top..self.top + self.visible()).map(Part::Line))
             .chain([Part::List])
             .find(|&p| self.rect(p).is_some_and(|r| r.contains(x, y)))
     }
@@ -312,17 +460,29 @@ impl Form for XpNotifyWindow {
     fn focus(&self) -> Part {
         self.focus
     }
-    /// The selected row's Behavior list (its keys choose at once: nothing to take on closing).
     fn list_is_open(&self) -> bool {
         self.open
     }
-    fn close_open_list(&mut self, _take: bool) {
+    fn close_open_list(&mut self, take: bool) {
+        if self.open
+            && take
+            && let Some(row) = self.sel
+        {
+            self.choices[row] = CHOICES[self.highlight];
+        }
         self.open = false;
     }
     fn set_focus(&mut self, part: Part) {
         self.open = false;
         match part {
-            Part::TitleHelp | Part::TitleClose | Part::Line(_) | Part::Choice(_) | Part::Behavior => self.focus = Part::List,
+            Part::TitleHelp
+            | Part::TitleClose
+            | Part::ScrollUp
+            | Part::ScrollDown
+            | Part::ScrollPageUp
+            | Part::ScrollPageDown
+            | Part::ScrollThumb => {}
+            Part::Line(_) | Part::Choice(_) | Part::Behavior => self.focus = Part::List,
             p => self.focus = p,
         }
     }
@@ -356,14 +516,16 @@ impl Form for XpNotifyWindow {
         if self.focus != Part::List || self.rows.is_empty() {
             return None;
         }
-        let rows: Vec<usize> = self.lines.iter().filter_map(|l| if let Line::Row(i) = l { Some(*i) } else { None }).collect();
+        let rows: Vec<usize> =
+            self.lines.iter().filter_map(|l| if let Line::Row(i) = l { Some(*i) } else { None }).collect();
         if self.open {
-            let row = self.sel?;
-            let at = CHOICES.iter().position(|&c| c == self.choices[row]).unwrap_or(0);
             match key {
-                Key::Up => self.choices[row] = CHOICES[at.saturating_sub(1)],
-                Key::Down => self.choices[row] = CHOICES[(at + 1).min(CHOICES.len() - 1)],
-                Key::Enter | Key::Escape | Key::F4 => self.open = false,
+                Key::Up => self.highlight = self.highlight.saturating_sub(1),
+                Key::Down => self.highlight = (self.highlight + 1).min(CHOICES.len() - 1),
+                Key::Home => self.highlight = 0,
+                Key::End => self.highlight = CHOICES.len() - 1,
+                Key::Enter | Key::F4 => self.close_open_list(true),
+                Key::Escape => self.close_open_list(false),
                 _ => return None,
             }
             return Some(Vec::new());
@@ -374,8 +536,10 @@ impl Form for XpNotifyWindow {
             Key::Down => at.map_or(0, |a| (a + 1).min(rows.len() - 1)),
             Key::Home => 0,
             Key::End => rows.len() - 1,
+            Key::PageUp => at.unwrap_or(0).saturating_sub(self.visible().saturating_sub(1)),
+            Key::PageDown => (at.unwrap_or(0) + self.visible().saturating_sub(1)).min(rows.len() - 1),
             Key::F4 if self.sel.is_some() => {
-                self.open = true;
+                self.toggle_choices();
                 return Some(Vec::new());
             }
             _ => return None,
@@ -385,15 +549,16 @@ impl Form for XpNotifyWindow {
     }
     fn alt_key(&mut self, key: Key) -> bool {
         if matches!(key, Key::Down | Key::Up) && self.focus == Part::List && self.sel.is_some() {
-            self.open = !self.open;
+            self.toggle_choices();
             return true;
         }
         false
     }
     fn access(&mut self, ch: char) -> Vec<Effect<Part>> {
-        match ch.to_ascii_lowercase() {
-            'r' => vec![Effect::Activate(Part::RestoreDefaults)],
-            _ => Vec::new(),
+        if text::matches_access_key(self.restore_label(), ch) {
+            vec![Effect::Activate(Part::RestoreDefaults)]
+        } else {
+            Vec::new()
         }
     }
     fn space(&mut self) -> Vec<Effect<Part>> {
@@ -403,19 +568,28 @@ impl Form for XpNotifyWindow {
         }
     }
     fn wheel(&mut self, notches: i32) {
-        let max = self.lines.len().saturating_sub(Self::visible());
-        self.top = (self.top as i32 - 3 * notches).clamp(0, max as i32) as usize;
-        self.open = false;
+        self.scroll_to((self.top as i32 - 3 * notches).max(0) as usize);
+    }
+    fn hover(&mut self, x: i32, y: i32) -> bool {
+        if self.open
+            && let Some(Part::Choice(i)) = self.hit(x, y)
+            && self.highlight != i
+        {
+            self.highlight = i;
+            return true;
+        }
+        false
     }
     fn press(&mut self, part: Option<Part>, _x: i32, _y: i32) -> Press<Part> {
         match part {
             Some(Part::Choice(i)) => {
-                self.set_choice(CHOICES[i]);
+                self.highlight = i;
+                self.close_open_list(true);
                 Press::Done
             }
             Some(Part::Behavior) => {
                 self.focus = Part::List;
-                self.open = !self.open;
+                self.toggle_choices();
                 Press::Done
             }
             Some(Part::Line(k)) => {
@@ -432,6 +606,22 @@ impl Form for XpNotifyWindow {
                 self.open = false;
                 Press::Done
             }
+            Some(Part::ScrollPageUp) => {
+                self.scroll_to(self.top.saturating_sub(self.visible()));
+                Press::Done
+            }
+            Some(Part::ScrollPageDown) => {
+                self.scroll_to(self.top + self.visible());
+                Press::Done
+            }
+            Some(Part::ScrollThumb) => {
+                self.open = false;
+                Press::Grab(Part::ScrollThumb, self.top as i32)
+            }
+            Some(p @ (Part::ScrollUp | Part::ScrollDown)) => {
+                self.scroll_to(if p == Part::ScrollUp { self.top.saturating_sub(1) } else { self.top + 1 });
+                Press::Hold(p)
+            }
             Some(p) => {
                 self.open = false;
                 if !matches!(p, Part::TitleClose | Part::TitleHelp) {
@@ -443,6 +633,18 @@ impl Form for XpNotifyWindow {
                 self.open = false;
                 Press::Nothing
             }
+        }
+    }
+    fn drag(&mut self, part: Part, grab_y: i32, value: i32, _x: i32, y: i32) -> bool {
+        let (Part::ScrollThumb, Some(scroll)) = (part, self.scroll()) else { return false };
+        let before = self.top;
+        self.top = scroll.dragged(value, y - grab_y);
+        self.top != before
+    }
+    fn release(&mut self, part: Part) -> Vec<Effect<Part>> {
+        match part {
+            Part::ScrollUp | Part::ScrollDown => Vec::new(),
+            p => vec![Effect::Activate(p)],
         }
     }
 }
@@ -461,14 +663,24 @@ mod tests {
 
     fn window() -> XpNotifyWindow {
         let row = |name: &str, current: bool| Row { picture: None, name: name.into(), current };
-        XpNotifyWindow::new(Era::Win2000, vec![(row("Volume", true), Choice::Show), (row("Mail", true), Choice::Default), (row("Old", false), Choice::Hide)])
+        XpNotifyWindow::new(
+            Era::Win2000,
+            vec![
+                (row("Volume", true), Choice::Show),
+                (row("Mail", true), Choice::Default),
+                (row("Old", false), Choice::Hide),
+            ],
+        )
     }
 
     #[test]
     fn current_and_past_items_each_under_their_heading() {
         let w = window();
         assert_eq!(w.lines, vec![Line::Heading(true), Line::Row(0), Line::Row(1), Line::Heading(false), Line::Row(2)]);
-        assert_eq!([behavior(Choice::Default), behavior(Choice::Hide), behavior(Choice::Show)], ["Hide when inactive", "Always hide", "Always show"]);
+        assert_eq!(
+            [behavior(Choice::Default), behavior(Choice::Hide), behavior(Choice::Show)],
+            ["Hide when inactive", "Always hide", "Always show"]
+        );
     }
 
     #[test]
@@ -499,10 +711,72 @@ mod tests {
     }
 
     #[test]
-    fn the_words_fit() {
+    fn xp_has_the_reference_controls_and_only_nonempty_groups() {
+        let mut w = XpNotifyWindow::new(
+            Era::Win2000,
+            vec![(Row { picture: None, name: "Mail".into(), current: true }, Choice::Default)],
+        );
         let tahoma = crate::text::stored("Tahoma", 11, false).unwrap();
-        for line in TEXT.iter().chain([&SELECT]) {
-            assert!(tahoma.measure(line) <= WIDTH - 2 * MARGIN, "{line}");
+        let bold = crate::text::stored("Tahoma", 11, true).unwrap();
+        w.layout(&Fonts { regular: &tahoma, bold: &bold });
+        assert_eq!(w.lines, [Line::Heading(true), Line::Row(0)]);
+        assert_eq!(w.size(), (354, 422 - crate::luna::TALLER));
+        assert_eq!(dialog::wrap(text::ms_sans_serif(), intro(), w.places().list.w).len(), 3);
+        assert_eq!(w.rect(Part::List), Some(Rect::new(12, 103, 330, 208)));
+        w.key(Key::Down, Mods::default());
+        assert_eq!(w.rect(Part::Behavior), Some(Rect::new(199, 156, 124, 21)));
+        w.key(Key::F4, Mods::default());
+        let hide = w.rect(Part::Choice(1)).unwrap();
+        assert_eq!(hide, Rect::new(200, 191, 122, 13));
+        assert!(w.hover(hide.x, hide.y));
+        w.key(Key::Escape, Mods::default());
+        assert!(!w.list_is_open());
+        assert!(w.changes().is_empty());
+    }
+
+    #[test]
+    fn the_dialog_gives_translations_room() {
+        let font = text::ms_sans_serif();
+        let fonts = Fonts { regular: font, bold: text::ms_sans_serif_bold() };
+        for lang in crate::language::Language::TRANSLATED {
+            text::extra::with_metrics(lang, || {
+                let mut w = window();
+                w.layout(&fonts);
+                w.select(0);
+                let m = w.places();
+                let field = w.behavior_rect().unwrap();
+                assert!(dialog::wrap(font, intro(), m.list.w).len() <= 3, "{lang:?}");
+                assert!(font.measure(instruction()) <= m.list.w, "{lang:?}");
+                assert!(font.measure_label(w.restore_label()) <= m.restore.w - 12, "{lang:?}");
+                assert!(text::access_letter(w.restore_label()).is_some_and(|ch| !w.access(ch).is_empty()), "{lang:?}");
+                for ch in CHOICES {
+                    assert!(font.measure(behavior(ch)) <= field.w - 24, "{lang:?}");
+                }
+            });
         }
+    }
+
+    #[test]
+    fn every_icon_remains_reachable_in_a_long_list() {
+        let rows = (0..32)
+            .map(|i| (Row { picture: None, name: format!("Program {i}"), current: i < 27 }, Choice::Default))
+            .collect();
+        let mut w = XpNotifyWindow::new(Era::Win2000, rows);
+        let thumb = w.rect(Part::ScrollThumb).unwrap();
+        assert_eq!(w.hit(thumb.x, thumb.y), Some(Part::ScrollThumb));
+        assert!(w.drag(Part::ScrollThumb, thumb.y, 0, thumb.x, thumb.y + 300));
+        assert!(w.line_rect(w.lines.len() - 1).is_some());
+        w.key(Key::Home, Mods::default());
+        assert_eq!(w.selected(), Some(0));
+        w.key(Key::End, Mods::default());
+        assert_eq!(w.selected(), Some(31));
+        w.wheel(30);
+        assert!(w.rect(Part::Behavior).is_none());
+        w.key(Key::F4, Mods::default());
+        let show = w.rect(Part::Choice(2)).unwrap();
+        assert_eq!(w.hit(show.x, show.y), Some(Part::Choice(2)));
+        assert!(show.bottom() <= w.places().restore.y);
+        w.press(Some(Part::Choice(2)), show.x, show.y);
+        assert_eq!(w.changes(), [(31, Choice::Show)]);
     }
 }

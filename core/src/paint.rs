@@ -107,6 +107,12 @@ pub struct Bar {
     /// while an icon is hidden (`Some`), and whether the area is opened out to show them all
     /// (`Some(true)`: the arrow points right). `None`: no arrow, as before.
     pub xp_arrow: Option<bool>,
+    /// XP and Vista only. Width already uncovered in the next slot as the arrow moves.
+    pub tray_partial: i32,
+    /// Number of icons before that unfinished slot. They move along with the arrow.
+    pub tray_shifted: usize,
+    /// Check the moving arrow against the latest pointer column, when known.
+    pub tray_pointer_x: Option<i32>,
     /// Under the Vista style (2026-12-09): how many of `tray`'s last icons are the system's (the
     /// network, the speaker, the battery), which Vista set apart from the programs' by a gap.
     pub system_icons: usize,

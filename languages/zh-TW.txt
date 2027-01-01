@@ -312,3 +312,43 @@ Windows cannot identify these icons. = Windows 無法識別這些圖示。
 
 # Notification area save error
 Could not save the icon settings. The previous file was kept. = 無法儲存圖示設定。已保留原有的檔案。
+
+# Windows XP and Vista notification settings
+&Customize Notifications... = 自訂通知(&C)...
+Taskbar and Start Menu Properties = 工作列及開始功能表內容
+Icons = 圖示
+You can keep the notification area uncluttered by hiding icons that you have not clicked recently. = 您可以隱藏最近未按過的圖示，讓通知區域保持整齊。
+&Hide inactive icons = 隱藏非使用中的圖示(&H)
+&Customize... = 自訂(&C)...
+System icons = 系統圖示
+Select which system icons to always show. = 選取要一律顯示的系統圖示。
+Cloc&k = 時鐘(&K)
+&Volume = 音量(&V)
+&Network = 網路(&N)
+&Power = 電源(&P)
+Taskbar = 工作列
+Taskbar appearance = 工作列外觀
+A&uto-hide the taskbar = 自動隱藏工作列(&U)
+Keep the &taskbar on top of other windows = 讓工作列顯示在其他視窗的最上層(&K)
+&Group similar taskbar buttons = 將類似的工作列按鈕分組(&G)
+Show &Quick Launch = 顯示快速啟動(&Q)
+&Show window previews (thumbnails) = 顯示視窗預覽 (縮圖)(&P)
+How do I customize the taskbar? = 如何自訂工作列？
+Customize Notifications = 自訂通知
+Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below. = Windows 會顯示使用中及緊急通知的圖示，並隱藏非使用中的圖示。您可以變更下列項目的行為。
+Select an item, then choose its notification behavior: = 請選取一個項目，然後選擇其通知行為:
+Name = 名稱
+Behavior = 行為
+Current Items = 目前的項目
+Past Items = 過去的項目
+&Restore Defaults = 還原預設值(&R)
+Hide when inactive = 非使用中時隱藏
+Always hide = 永遠隱藏
+Always show = 永遠顯示
+&Customize Notification Icons... = 自訂通知圖示(&C)...
+Customize Notification Icons = 自訂通知圖示
+Click an icon behavior to change it. = 按一下圖示的行為即可加以變更。
+Hide = 隱藏
+Show = 顯示
+&Default Settings = 預設設定(&D)
+Icon = 圖示

@@ -16,10 +16,10 @@ pub struct Item {
 impl Item {
     pub fn hidden(self, rule: Rule) -> bool {
         let Some(choice) = self.choice else { return false };
-        // The speaker, power and network indicators start on the bar in every look.
-        // Only an explicit choice hides one, never a quiet minute.
-        if self.system {
-            choice == Choice::Hide && !matches!(rule, Rule::Xp { hide_inactive: false })
+        // XP lists system indicators with programs and gives them the same three choices.
+        // Vista's separate checks apply even when automatic hiding is switched off.
+        if self.system && !matches!(rule, Rule::Xp { .. }) {
+            choice == Choice::Hide
         } else {
             rule.hides(choice, self.inactive)
         }
@@ -37,6 +37,22 @@ pub fn places(items: &[Item], rule: Rule, show_all: bool) -> (Vec<usize>, Vec<us
         hidden.sort_by_key(place);
     }
     (bar, hidden)
+}
+
+/// Vista's system switches sit outside the list of programs the round arrow reveals.
+/// Keep their positions reportable even with no expandable icons.
+pub fn take_switched_off(items: &[Item], rule: Rule, hidden: &mut Vec<usize>) -> Vec<usize> {
+    let mut off = Vec::new();
+    if matches!(rule, Rule::Vista { .. }) {
+        hidden.retain(|&i| {
+            if items[i].system {
+                off.push(i);
+                return false;
+            }
+            true
+        });
+    }
+    off
 }
 
 /// Titles are outside text. A program cannot define a hotkey, tab column or second row.
@@ -70,10 +86,18 @@ mod tests {
         let shown = Item { choice: Some(Choice::Show), ..first };
         let items = [first, hidden, system, unknown, shown];
         assert_eq!(places(&items, Rule::Classic, false), (vec![0, 2, 3, 4], vec![1]));
-        assert_eq!(places(&items, Rule::Xp { hide_inactive: true }, false), (vec![2, 3, 4], vec![0, 1]));
+        assert_eq!(places(&items, Rule::Xp { hide_inactive: true }, false), (vec![3, 4], vec![0, 1, 2]));
+        assert_eq!(places(&items, Rule::Vista { hide_inactive: true }, false), (vec![2, 3, 4], vec![0, 1]));
+        let indicators = [hidden, Item { system: true, ..hidden }];
+        assert_eq!(places(&indicators, Rule::Vista { hide_inactive: false }, false), (vec![0], vec![1]));
+        assert_eq!(places(&indicators, Rule::Xp { hide_inactive: false }, false), (vec![0, 1], vec![]));
+        let mut behind = vec![0, 1];
+        assert!(take_switched_off(&indicators, Rule::Xp { hide_inactive: true }, &mut behind).is_empty());
+        assert_eq!(take_switched_off(&indicators, Rule::Vista { hide_inactive: true }, &mut behind), [1]);
+        assert_eq!(behind, [0]);
         assert_eq!(places(&items, Rule::Xp { hide_inactive: false }, false), ((0..5).collect(), vec![]));
         assert_eq!(places(&items, Rule::Seven, false), (vec![2, 3, 4], vec![0, 1]));
-        for rule in [Rule::Classic, Rule::Xp { hide_inactive: true }, Rule::Seven] {
+        for rule in [Rule::Classic, Rule::Vista { hide_inactive: true }, Rule::Seven] {
             assert!(Item { system: true, ..hidden }.hidden(rule));
             assert!(!system.hidden(rule));
         }

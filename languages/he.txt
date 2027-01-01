@@ -313,3 +313,43 @@ Windows cannot identify these icons. = ל-Windows אין אפשרות לזהות
 
 # Notification area save error
 Could not save the icon settings. The previous file was kept. = לא ניתן לשמור את הגדרות הסמלים. הקובץ הקודם נשמר.
+
+# Windows XP and Vista notification settings
+&Customize Notifications... = הת&אמה אישית של הודעות...
+Taskbar and Start Menu Properties = מאפייני שורת המשימות ותפריט התחל
+Icons = סמלים
+You can keep the notification area uncluttered by hiding icons that you have not clicked recently. = כדי למנוע עומס באזור ההודעות, באפשרותך להסתיר סמלים שלא לחצת עליהם לאחרונה.
+&Hide inactive icons = ה&סתר סמלים לא פעילים
+&Customize... = ה&תאמה אישית...
+System icons = סמלי מערכת
+Select which system icons to always show. = בחר אילו סמלי מערכת יוצגו תמיד.
+Cloc&k = &שעון
+&Volume = &עוצמה
+&Network = &רשת
+&Power = &צריכת חשמל
+Taskbar = שורת המשימות
+Taskbar appearance = מראה שורת המשימות
+A&uto-hide the taskbar = ה&סתר אוטומטית את שורת המשימות
+Keep the &taskbar on top of other windows = ה&שאר את שורת המשימות מעל חלונות אחרים
+&Group similar taskbar buttons = ק&בץ לחצנים דומים בשורת המשימות
+Show &Quick Launch = &הצג הפעלה מהירה
+&Show window previews (thumbnails) = הצג &תצוגות מקדימות של חלונות (תמונות ממוזערות)
+How do I customize the taskbar? = כיצד ניתן להתאים אישית את שורת המשימות?
+Customize Notifications = התאמה אישית של הודעות
+Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below. = Windows מציג סמלים להודעות פעילות ודחופות ומסתיר סמלים להודעות לא פעילות. באפשרותך לשנות אופן פעולה זה עבור הפריטים ברשימה שלהלן.
+Select an item, then choose its notification behavior: = בחר פריט ולאחר מכן בחר את אופן הפעולה של ההודעות שלו:
+Name = שם
+Behavior = אופן פעולה
+Current Items = פריטים נוכחיים
+Past Items = פריטים קודמים
+&Restore Defaults = שחזר &ברירות מחדל
+Hide when inactive = הסתר כאשר אינו פעיל
+Always hide = הסתר תמיד
+Always show = הצג תמיד
+&Customize Notification Icons... = הת&אמה אישית של סמלי הודעות...
+Customize Notification Icons = התאמה אישית של סמלי הודעות
+Click an icon behavior to change it. = כדי לשנות את אופן הפעולה של סמל, לחץ עליו.
+Hide = הסתר
+Show = הצג
+&Default Settings = &הגדרות ברירת מחדל
+Icon = סמל

@@ -313,3 +313,43 @@ Windows cannot identify these icons. = Windows не может определи�
 
 # Notification area save error
 Could not save the icon settings. The previous file was kept. = Не удалось сохранить параметры значков. Прежний файл оставлен без изменений.
+
+# Windows XP and Vista notification settings
+&Customize Notifications... = &Настройка уведомлений...
+Taskbar and Start Menu Properties = Свойства панели задач и меню «Пуск»
+Icons = Значки
+You can keep the notification area uncluttered by hiding icons that you have not clicked recently. = Чтобы освободить место в области уведомлений, можно скрыть значки, которые давно не использовались.
+&Hide inactive icons = &Скрывать неиспользуемые значки
+&Customize... = &Настроить...
+System icons = Системные значки
+Select which system icons to always show. = Выберите системные значки для постоянного отображения.
+Cloc&k = &Часы
+&Volume = &Громкость
+&Network = С&еть
+&Power = П&итание
+Taskbar = Панель задач
+Taskbar appearance = Оформление панели задач
+A&uto-hide the taskbar = &Автоматически скрывать панель задач
+Keep the &taskbar on top of other windows = Отображать панель задач пове&рх остальных окон
+&Group similar taskbar buttons = &Группировать сходные кнопки панели задач
+Show &Quick Launch = Отображать панель &быстрого запуска
+&Show window previews (thumbnails) = Отображать &эскизы окон
+How do I customize the taskbar? = Как настроить панель задач?
+Customize Notifications = Настройка уведомлений
+Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below. = Windows показывает значки активных и срочных уведомлений и скрывает неактивные значки. Это поведение можно изменить для элементов списка ниже.
+Select an item, then choose its notification behavior: = Выберите элемент, а затем поведение его значка:
+Name = Имя
+Behavior = Поведение
+Current Items = Текущие элементы
+Past Items = Прошлые элементы
+&Restore Defaults = &По умолчанию
+Hide when inactive = Скрывать неактивные
+Always hide = Всегда скрывать
+Always show = Всегда отображать
+&Customize Notification Icons... = &Настройка значков уведомлений...
+Customize Notification Icons = Настройка значков уведомлений
+Click an icon behavior to change it. = Щёлкните в столбце «Поведение», чтобы изменить его.
+Hide = Скрыть
+Show = Отображать
+&Default Settings = По &умолчанию
+Icon = Значок

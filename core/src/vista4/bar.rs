@@ -286,8 +286,7 @@ pub fn upscale_with(rec: &Recorded, scale: Scale, letters: Letters, finals: &[(R
     // The notification area: the arrow, the pictures, the clock.
     if l.well.w > 0 {
         if let (Some(open), Some(r)) = (bar.xp_arrow, l.tray_arrow) {
-            let hot = bar.pointer == Some(PointerPart::TrayArrow);
-            let state = if hot && bar.pointer_down { 2 } else { i32::from(hot) };
+            let state = crate::notify_icons::slide::face(bar, r);
             put(
                 &mut fb,
                 if open { ARROW_OPEN } else { ARROW },

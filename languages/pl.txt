@@ -313,3 +313,43 @@ Windows cannot identify these icons. = System Windows nie może zidentyfikować 
 
 # Notification area save error
 Could not save the icon settings. The previous file was kept. = Nie można zapisać ustawień ikon. Poprzedni plik został zachowany.
+
+# Windows XP and Vista notification settings
+&Customize Notifications... = Dostosuj pow&iadomienia...
+Taskbar and Start Menu Properties = Właściwości paska zadań i menu Start
+Icons = Ikony
+You can keep the notification area uncluttered by hiding icons that you have not clicked recently. = Aby zachować porządek w obszarze powiadomień, można ukryć ikony, które nie były ostatnio klikane.
+&Hide inactive icons = &Ukryj ikony nieaktywne
+&Customize... = &Dostosuj...
+System icons = Ikony systemowe
+Select which system icons to always show. = Wybierz ikony systemowe, które mają być zawsze widoczne.
+Cloc&k = Z&egar
+&Volume = &Głośność
+&Network = &Sieć
+&Power = &Zasilanie
+Taskbar = Pasek zadań
+Taskbar appearance = Wygląd paska zadań
+A&uto-hide the taskbar = &Ukryj automatycznie pasek zadań
+Keep the &taskbar on top of other windows = Trzymaj pasek zadań na &wierzchu
+&Group similar taskbar buttons = &Grupuj podobne przyciski paska zadań
+Show &Quick Launch = Pokaż pasek &Szybkie uruchamianie
+&Show window previews (thumbnails) = &Pokaż podglądy okien (miniatury)
+How do I customize the taskbar? = Jak dostosować pasek zadań?
+Customize Notifications = Dostosuj powiadomienia
+Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below. = System Windows wyświetla ikony aktywnych i pilnych powiadomień, a ukrywa ikony nieaktywne. Można zmienić to zachowanie dla elementów na poniższej liście.
+Select an item, then choose its notification behavior: = Zaznacz element, a następnie wybierz zachowanie powiadomień:
+Name = Nazwa
+Behavior = Zachowanie
+Current Items = Elementy bieżące
+Past Items = Elementy poprzednie
+&Restore Defaults = Przywróć &domyślne
+Hide when inactive = Ukryj, gdy nieaktywna
+Always hide = Zawsze ukrywaj
+Always show = Zawsze pokazuj
+&Customize Notification Icons... = Dostosuj &ikony powiadomień...
+Customize Notification Icons = Dostosuj ikony powiadomień
+Click an icon behavior to change it. = Kliknij zachowanie ikony, aby je zmienić.
+Hide = Ukryj
+Show = Pokaż
+&Default Settings = Ustawienia &domyślne
+Icon = Ikona

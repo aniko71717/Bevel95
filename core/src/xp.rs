@@ -172,7 +172,8 @@ pub fn bar_layout(theme: &Theme, fonts: &Fonts, width: i32, bar: &Bar) -> BarLay
     let _layout = crate::perf::layout_pass();
     let number = bar.tray_number.as_ref().filter(|(_, text)| !text.is_empty()).map(|&(i, _)| i);
     let start = Rect::new(0, 0, crate::xp4::label::width(), theme.bar.height);
-    let (w, arrow) = tray(fonts, width, bar.tray.len(), number, &bar.clock, &bar.clock_widest, bar.xp_arrow.is_some());
+    let (mut w, mut arrow) = tray(fonts, width, bar.tray.len(), number, &bar.clock, &bar.clock_widest, bar.xp_arrow.is_some());
+    crate::notify_icons::slide::extend(&mut w, &mut arrow, bar);
     let tasks_right = w.well.x - theme.tray.margin_x;
     let quick = bar.quick_launch.as_ref().map(|q| crate::xp_quick::layout(start, tasks_right, &q.shape(), &theme.task, theme.bar.height));
     let (tasks, first_task, scroll) = match &quick {
@@ -374,8 +375,7 @@ fn paint_tray(fb: &mut Framebuffer, theme: &Theme, fonts: &Fonts, layout: &BarLa
     crate::xp4::paint_part_as(crate::xp4::Master::Tray, fb, &luna(TRAY_PIC, 110), 1, 0, (34, 10, 12, 12), r, false);
     // XP's round arrow (GitHub issue 13): closed or open, normal, under the pointer or held.
     if let (Some(open), Some(r)) = (bar.xp_arrow, layout.tray_arrow) {
-        let hot = bar.pointer == Some(PointerPart::TrayArrow);
-        let state = if hot && bar.pointer_down { 2 } else { i32::from(hot) };
+        let state = crate::notify_icons::slide::face(bar, r);
         // (TrueSize: no margins; above size 1 upscaled, from its master for that state)
         crate::xp4::paint_part_as(crate::xp4::Master::TrayChevron, fb, &luna(CHEVRON_PIC, CHEVRON_W), 6, if open { 3 + state } else { state }, (0, 0, 0, 0), r, false);
     }

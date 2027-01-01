@@ -30,9 +30,9 @@ pub const MAX_ENTRIES: usize = 4096;
 /// picture or tooltip for this long (PROVISIONAL: XP's own time was not measured; Microsoft's
 /// documentation only says "icons that you have not used recently").
 pub const XP_INACTIVE_AFTER_MS: u64 = 60_000;
-/// Under the XP style, the opened area closes again this long after the pointer last was over the
-/// notification area (PROVISIONAL: not measured on the XP PC).
-pub const XP_OPEN_FOR_MS: u64 = 5_000;
+/// XP and Vista wait for the pointer to leave. XP's Reference PC reached the closed
+/// position about 1.3 s after leaving. The split between the wait and motion is provisional.
+pub const XP_OPEN_FOR_MS: u64 = 1_000;
 
 /// What the person chose for one icon.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -386,6 +386,24 @@ impl Choices {
         self.at(key, id).map_or(Choice::Default, |i| self.entries[i].choice)
     }
 
+    /// Apply a dialog snapshot in one pass. Restoring defaults for thousands of rows
+    /// must not rebuild the entire index once per row. The last edit to a row wins.
+    pub fn set_many(&mut self, edits: &[(Identity, String, Choice)]) {
+        let mut reset = HashSet::new();
+        for (who, name, choice) in edits {
+            if *choice == Choice::Default {
+                reset.insert(who);
+            } else {
+                reset.remove(who);
+                self.set(who, name, *choice);
+            }
+        }
+        if !reset.is_empty() {
+            self.entries.retain(|e| !reset.contains(&e.who));
+            self.reindex();
+        }
+    }
+
     /// Sets an icon's choice (`Default` takes its line away); `name` is its program's name now.
     pub fn set(&mut self, who: &Identity, name: &str, choice: Choice) {
         if choice != Choice::Default {
@@ -441,6 +459,8 @@ pub enum Rule {
     /// Windows XP: behind the round arrow; by default hidden while inactive when Taskbar
     /// Properties' "Hide inactive icons" is ticked.
     Xp { hide_inactive: bool },
+    /// Vista lists the system indicators separately, even when inactive programs stay visible.
+    Vista { hide_inactive: bool },
     /// Windows 7: in the box the arrow opens; by default every program's icon is there.
     Seven,
 }
@@ -452,11 +472,11 @@ impl Rule {
     /// Customize...); the choices stay remembered for when it is ticked again.
     pub fn hides(self, choice: Choice, inactive: bool) -> bool {
         match (choice, self) {
-            (_, Rule::Xp { hide_inactive: false }) => false,
+            (_, Rule::Xp { hide_inactive: false } | Rule::Vista { hide_inactive: false }) => false,
             (Choice::Show, _) => false,
             (Choice::Hide, _) => true,
             (Choice::Default, Rule::Classic) => false,
-            (Choice::Default, Rule::Xp { .. }) => inactive,
+            (Choice::Default, Rule::Xp { .. } | Rule::Vista { .. }) => inactive,
             (Choice::Default, Rule::Seven) => true,
         }
     }
@@ -512,6 +532,27 @@ mod tests {
         assert_eq!(Rule::Seven.choice_for(true), Choice::Show);
         assert_eq!(Rule::Seven.choice_for(false), Choice::Default);
         assert!(Rule::Classic.ticked(Choice::Show) && !Rule::Seven.ticked(Choice::Default));
+    }
+
+    #[test]
+    fn restoring_a_dialog_snapshot_preserves_new_choices_and_the_order() {
+        let mut saved = Choices::default();
+        let mut changes = Vec::new();
+        for id in 0..MAX_ENTRIES as u32 {
+            let who = Identity::new(r"D:\Home\Monitor.exe", [0; 16], id);
+            saved.set(&who, "Monitor", Choice::Hide);
+            changes.push((who, String::new(), Choice::Default));
+        }
+        let recent = changes.pop().unwrap().0;
+        let first = changes[0].0.clone();
+        saved.set_order(&[first.clone(), recent.clone()]);
+        changes.push((first.clone(), "Monitor".into(), Choice::Show));
+        saved.set_many(&changes);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved.choice(&recent), Choice::Hide);
+        assert_eq!(saved.choice(&first), Choice::Show);
+        assert_eq!(saved.order_of(first.key(), first.id), Some(0));
+        assert_eq!(Choices::parse(&saved.text()), Some(saved));
     }
 
     #[test]

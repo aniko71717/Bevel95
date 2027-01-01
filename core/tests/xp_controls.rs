@@ -13,6 +13,7 @@ use bevel_core::fb::{Framebuffer, Rect};
 use bevel_core::kit::Form;
 use bevel_core::luna;
 use bevel_core::luna_controls::with_hot;
+use bevel_core::scale::Scale;
 use bevel_core::text::Fonts;
 use bevel_core::theme::{Era, WINXP_DIALOGS};
 
@@ -120,16 +121,16 @@ fn welcome() -> Framebuffer {
     xp(&mut WelcomeWindow::new(Welcome::new(answers, bevel_core::scale::Scale::whole(2)), &regular), None)
 }
 
-/// `form` as the window host paints it under the XP style at size `whole` (`kit/paint.rs`, as the host's
+/// `form` as the window host paints it under the XP style at `scale` (`kit/paint.rs`, as the host's
 /// own reference `paint_tests::full`): above 1 the controls and the frame laid from their masters.
-fn xp_at<F: Form>(form: &mut F, whole: i32) -> Framebuffer {
-    if whole == 1 {
+fn xp_at<F: Form>(form: &mut F, scale: Scale) -> Framebuffer {
+    if scale == Scale::ONE {
         return xp(form, None);
     }
     let (regular, bold) = fonts();
     let f = Fonts { regular: &regular, bold: &bold };
     form.layout(&f);
-    let scale = bevel_core::scale::Scale::whole(whole);
+    let whole = scale.whole_number().unwrap_or(1);
     let (w, h) = form.size();
     let mut client = Framebuffer::new(w, h, 0);
     let ((((), records), icons), parts) = luna::parts(true, || luna::with_icons(whole, || luna::record(|| form.paint(&mut client, &WINXP_DIALOGS, &f))));
@@ -158,7 +159,7 @@ fn welcome_language(whole: i32) -> Framebuffer {
         w.welcome.focus = Part::LanguageList;
         w.welcome.keys = true;
         w.welcome.drop = Some(6);
-        xp_at(&mut w, whole)
+        xp_at(&mut w, Scale::whole(whole))
     })
 }
 
@@ -182,7 +183,7 @@ fn settings(page: usize) -> Framebuffer {
 
 /// XP's Customize Notifications (GitHub issue 13): three icons of now and one remembered, the
 /// second selected (its Behavior a drop-down list), the list `open` or not.
-fn customize_notifications(open: bool) -> Framebuffer {
+fn customize_notifications(open: bool, scale: Scale) -> Framebuffer {
     use bevel_core::kit::{Key, Mods};
     use bevel_core::tray_choice::Choice;
     use bevel_core::xp_notify::{Row, XpNotifyWindow};
@@ -200,7 +201,7 @@ fn customize_notifications(open: bool) -> Framebuffer {
     if open {
         w.key(Key::F4, Mods::default());
     }
-    xp(&mut w, None)
+    xp_at(&mut w, scale)
 }
 
 /// A page of Taskbar Properties (`Sheet::Taskbar`) or Bevel95 Settings under the XP style.
@@ -296,8 +297,11 @@ fn goldens() -> Vec<(String, Framebuffer)> {
     // GitHub issue 13: Taskbar Properties' first page under XP (Hide inactive icons, Customize...)
     // and XP's Customize Notifications.
     v.push(("winxp-controls-taskbar-properties".into(), sheet_page(bevel_core::properties::Sheet::Taskbar, 0)));
-    v.push(("winxp-controls-customize-notifications".into(), customize_notifications(false)));
-    v.push(("winxp-controls-customize-notifications-open".into(), customize_notifications(true)));
+    for (q, suffix) in [(4, ""), (6, "-150"), (8, "-200")] {
+        let scale = Scale::from_quarters(q);
+        v.push((format!("winxp-controls-customize-notifications{suffix}"), customize_notifications(false, scale)));
+        v.push((format!("winxp-controls-customize-notifications-open{suffix}"), customize_notifications(true, scale)));
+    }
     // XP's Display Properties, the Desktop tab: as it opens (Bliss stretched), and with (None).
     for (name, choice) in [
         ("winxp-display-desktop", bevel_core::display::xp_default()),

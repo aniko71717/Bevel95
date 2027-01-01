@@ -204,9 +204,7 @@ pub fn set(changes: &[(Identity, String, Choice)]) -> bool {
 fn change(changes: &[(Identity, String, Choice)], order: Option<&[Identity]>) -> bool {
     let result = with_list(|(list, writable)| {
         let mut next = list.clone();
-        for (who, name, choice) in changes {
-            next.set(who, name, *choice);
-        }
+        next.set_many(changes);
         if let Some(order) = order {
             next.set_order(order);
         }

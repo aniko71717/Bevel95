@@ -24,6 +24,7 @@ pub struct SevenFramed<F> {
     /// Under the 7 style: the frame's glass (one colour, spread to the window's size).
     pub seven: Option<Glass>,
     close_held: bool,
+    vista_sheet_icon: bool,
 }
 
 impl<F> Deref for SevenFramed<F> {
@@ -42,7 +43,14 @@ impl<F> DerefMut for SevenFramed<F> {
 impl<F: Form> SevenFramed<F> {
     /// `inner` as it is (`seven` None) or in Windows 7's frame over that glass.
     pub fn new(inner: F, seven: Option<Glass>) -> SevenFramed<F> {
-        SevenFramed { inner, seven, close_held: false }
+        SevenFramed { inner, seven, close_held: false, vista_sheet_icon: false }
+    }
+
+    /// Vista's Customize Notification Icons has the same caption picture as
+    /// Taskbar and Start Menu Properties. Other dialogs omit it.
+    pub fn with_vista_sheet_icon(mut self) -> Self {
+        self.vista_sheet_icon = true;
+        self
     }
 
     fn shift(&self) -> (i32, i32) {
@@ -114,9 +122,12 @@ impl<F: Form> Form for SevenFramed<F> {
             aero_controls::dressed(glass.vista, || crate::luna_controls::with_hot(hot, || self.inner.paint(&mut classic, theme, fonts)));
         });
         let close = self.close_rect().unwrap_or_default();
-        // (no icon: the classic windows have none; Windows 7's Run had its picture there, which
-        // Bevel95 does not have at 16 x 16 yet: PROVISIONAL)
-        aero_controls::frame_no_icon(fb, glass, self.inner.title(), (close, self.close_held));
+        if glass.vista && self.vista_sheet_icon {
+            aero_controls::frame(fb, glass, self.inner.title(), (close, self.close_held));
+            crate::vista_taskbar::sheet_icon(fb);
+        } else {
+            aero_controls::frame_no_icon(fb, glass, self.inner.title(), (close, self.close_held));
+        }
         for y in inside.y..inside.bottom().min(from.bottom() + dy) {
             for x in inside.x..inside.right().min(from.right() + dx) {
                 fb.set(x, y, classic.get(x - dx, y - dy));

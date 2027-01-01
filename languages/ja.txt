@@ -313,3 +313,43 @@ Windows cannot identify these icons. = Windows はこれらのアイコンを識
 
 # Notification area save error
 Could not save the icon settings. The previous file was kept. = アイコンの設定を保存できませんでした。以前のファイルはそのまま残っています。
+
+# Windows XP and Vista notification settings
+&Customize Notifications... = 通知のカスタマイズ(&C)...
+Taskbar and Start Menu Properties = タスク バーと [スタート] メニューのプロパティ
+Icons = アイコン
+You can keep the notification area uncluttered by hiding icons that you have not clicked recently. = 最近クリックしていないアイコンを非表示にして、通知領域を整理できます。
+&Hide inactive icons = アクティブでないインジケーターを隠す(&H)
+&Customize... = カスタマイズ(&C)...
+System icons = システム アイコン
+Select which system icons to always show. = 常に表示するシステム アイコンを選択してください。
+Cloc&k = 時計(&K)
+&Volume = 音量(&V)
+&Network = ネットワーク(&N)
+&Power = 電源(&P)
+Taskbar = タスク バー
+Taskbar appearance = タスク バーのデザイン
+A&uto-hide the taskbar = タスク バーを自動的に隠す(&U)
+Keep the &taskbar on top of other windows = タスク バーをほかのウィンドウの手前に表示する(&K)
+&Group similar taskbar buttons = 同様のタスク バー ボタンをグループ化する(&G)
+Show &Quick Launch = クイック起動を表示する(&Q)
+&Show window previews (thumbnails) = ウィンドウ プレビューを表示する (縮小版)(&P)
+How do I customize the taskbar? = タスク バーをカスタマイズするには
+Customize Notifications = 通知のカスタマイズ
+Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below. = Windows はアクティブな通知と緊急の通知のアイコンを表示し、アクティブでないアイコンを隠します。下の一覧の項目ごとにこの動作を変更できます。
+Select an item, then choose its notification behavior: = 項目を選択し、通知の動作を指定してください:
+Name = 名前
+Behavior = 動作
+Current Items = 現在の項目
+Past Items = 過去の項目
+&Restore Defaults = 既定値に戻す(&R)
+Hide when inactive = アクティブでないときに非表示
+Always hide = 常に非表示
+Always show = 常に表示
+&Customize Notification Icons... = 通知アイコンのカスタマイズ(&C)...
+Customize Notification Icons = 通知アイコンのカスタマイズ
+Click an icon behavior to change it. = アイコンの動作を変更するには、その動作をクリックしてください。
+Hide = 非表示
+Show = 表示
+&Default Settings = 既定の設定(&D)
+Icon = アイコン

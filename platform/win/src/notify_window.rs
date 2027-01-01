@@ -109,16 +109,16 @@ impl Hosted for NotifyHost {
 
 /// XP's Customize Notifications, while it is open, with each row's icon and program's name.
 pub struct XpNotifyHost {
-    form: XpNotifyWindow,
+    form: SevenFramed<XpNotifyWindow>,
     who: Vec<(Identity, String)>,
 }
 
 impl Hosted for XpNotifyHost {
-    type F = XpNotifyWindow;
-    fn form(&self) -> &XpNotifyWindow {
+    type F = SevenFramed<XpNotifyWindow>;
+    fn form(&self) -> &Self::F {
         &self.form
     }
-    fn form_mut(&mut self) -> &mut XpNotifyWindow {
+    fn form_mut(&mut self) -> &mut Self::F {
         &mut self.form
     }
     fn activate(part: XpPart) {
@@ -148,15 +148,27 @@ pub fn open<const OWN: bool>() {
     let Some(owner) = kit::hwnd::<SheetHost<OWN>>() else {
         return;
     };
+    open_for(owner);
+}
+
+/// From Properties the owner waits. From the clock it opens on its own.
+pub fn open_for(owner: HWND) {
     let Some((era, rule)) = with_app(|app| (app.era, app.tray_rule())) else {
         return;
     };
     let rule = rule.unwrap_or(Rule::Classic);
-    let (listed, unlisted) = listed(era);
-    // Under the 7 and Vista styles the frame and controls of that style (Vista keeps XP's rule for
-    // which icons hide, but never XP's window: Bevel95's own list in Vista's dress).
+    if let Some(hwnd) = kit::hwnd::<XpNotifyHost>().or_else(kit::hwnd::<NotifyHost>) {
+        crate::util::come_forward(hwnd);
+        return;
+    }
+    let (mut listed, unlisted) = listed(era);
     let seven = kit::seven_glass();
-    if matches!(rule, Rule::Xp { .. }) && seven.is_none() {
+    if matches!(rule, Rule::Xp { .. } | Rule::Vista { .. }) {
+        let vista = seven.as_ref().is_some_and(|glass| glass.vista);
+        if vista {
+            // Vista lists its system icons separately on the Notification Area page.
+            listed.retain(|l| !l.system);
+        }
         // XP named each icon by its tooltip (Bevel95's list keeps the program's name for the file).
         let rows: Vec<(XpRow, Choice)> = listed
             .iter()
@@ -167,8 +179,23 @@ pub fn open<const OWN: bool>() {
             .collect();
         let count = rows.len();
         let who = listed.into_iter().map(|l| (l.who, l.name)).collect();
-        let form = XpNotifyWindow::new(era, rows);
-        if kit::open_dialog(owner, XpNotifyHost { form, who }, |w, h| place(owner, w, h)).is_some() {
+        let form = if vista {
+            SevenFramed::new(XpNotifyWindow::vista(era, rows), seven).with_vista_sheet_icon()
+        } else {
+            SevenFramed::new(XpNotifyWindow::new(era, rows), None)
+        };
+        let host = XpNotifyHost { form, who };
+        let at = |w, h| place(owner, w, h);
+        let opened = if owner.is_null() && vista {
+            // Vista gave the window opened from the clock its own task button.
+            let small = Some(bevel_core::vista_taskbar::sheet_picture());
+            kit::look_framed(true).and_then(|look| kit::open_as(kit::Kind::Program { small, big: None }, host, look, at))
+        } else if owner.is_null() {
+            kit::open_framed(host, vista, at)
+        } else {
+            kit::open_dialog_framed(owner, host, vista, at)
+        };
+        if opened.is_some() {
             log(&format!("opened Customize Notifications ({count} icons)"));
         }
         return;
@@ -194,6 +221,12 @@ pub fn open<const OWN: bool>() {
 /// Where the window goes: as Desktop Icons over Bevel95 Settings, 33 to the right of and 50 below
 /// the owner's top-left corner (PROVISIONAL), kept on the screen.
 fn place(owner: HWND, w: i32, h: i32) -> (i32, i32) {
+    if owner.is_null() {
+        return with_app(|app| {
+            let m = app.monitor;
+            (m.left + ((m.right - m.left - w) / 2).max(0), m.top + ((m.bottom - m.top - h) / 2).max(0))
+        }).unwrap_or_default();
+    }
     let mut at = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     // SAFETY: a valid place for the answer; the window is our own.
     if unsafe { GetWindowRect(owner, &mut at) } == 0 {

@@ -99,6 +99,7 @@ mod tray;
 mod tray_box;
 mod tray_choice;
 mod tray_missing;
+mod vista_taskbar_window;
 mod task_list;
 mod update_check;
 mod volume_popup;

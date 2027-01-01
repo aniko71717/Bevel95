@@ -313,3 +313,43 @@ Windows cannot identify these icons. = O Windows não pode identificar estes íc
 
 # Notification area save error
 Could not save the icon settings. The previous file was kept. = Não foi possível salvar as configurações dos ícones. O arquivo anterior foi mantido.
+
+# Windows XP and Vista notification settings
+&Customize Notifications... = &Personalizar notificações...
+Taskbar and Start Menu Properties = Propriedades da Barra de Tarefas e do Menu Iniciar
+Icons = Ícones
+You can keep the notification area uncluttered by hiding icons that you have not clicked recently. = Para manter a área de notificação organizada, oculte os ícones em que não clicou recentemente.
+&Hide inactive icons = Ocultar ícones &inativos
+&Customize... = &Personalizar...
+System icons = Ícones do sistema
+Select which system icons to always show. = Selecione os ícones do sistema que devem ser sempre exibidos.
+Cloc&k = &Relógio
+&Volume = &Volume
+&Network = R&ede
+&Power = E&nergia
+Taskbar = Barra de tarefas
+Taskbar appearance = Aparência da barra de tarefas
+A&uto-hide the taskbar = Ocul&tar automaticamente a barra de tarefas
+Keep the &taskbar on top of other windows = &Manter a barra de tarefas sobre outras janelas
+&Group similar taskbar buttons = A&grupar botões semelhantes da barra de tarefas
+Show &Quick Launch = Mostrar &Inicialização Rápida
+&Show window previews (thumbnails) = Mostrar visualizações de &janelas (miniaturas)
+How do I customize the taskbar? = Como personalizar a barra de tarefas?
+Customize Notifications = Personalizar notificações
+Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below. = O Windows exibe ícones para notificações ativas e urgentes e oculta os ícones inativos. Você pode alterar esse comportamento para os itens da lista abaixo.
+Select an item, then choose its notification behavior: = Selecione um item e escolha seu comportamento de notificação:
+Name = Nome
+Behavior = Comportamento
+Current Items = Itens atuais
+Past Items = Itens anteriores
+&Restore Defaults = &Restaurar padrões
+Hide when inactive = Ocultar quando inativo
+Always hide = Sempre ocultar
+Always show = Sempre mostrar
+&Customize Notification Icons... = &Personalizar ícones de notificação...
+Customize Notification Icons = Personalizar ícones de notificação
+Click an icon behavior to change it. = Clique no comportamento de um ícone para alterá-lo.
+Hide = Ocultar
+Show = Mostrar
+&Default Settings = Configurações &padrão
+Icon = Ícone

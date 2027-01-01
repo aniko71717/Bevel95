@@ -240,7 +240,8 @@ pub fn bar_layout(_fonts: &Fonts, width: i32, bar: &Bar) -> BarLayout {
     let _links = crate::text::vista_links();
     let _layout = crate::perf::layout_pass();
     let start = Rect::new(0, 0, START_W, H);
-    let (w, arrow) = tray(width, bar.tray.len(), bar.system_icons, &bar.clock, &bar.clock_widest, bar.xp_arrow.is_some());
+    let (mut w, mut arrow) = tray(width, bar.tray.len(), bar.system_icons, &bar.clock, &bar.clock_widest, bar.xp_arrow.is_some());
+    crate::notify_icons::slide::extend(&mut w, &mut arrow, bar);
     let tasks_right = w.well.x;
     let quick = bar.quick_launch.as_ref().map(|q| quick_layout(tasks_right, &q.shape()));
     let left = quick.as_ref().map_or(TASKS_X_ALONE, |q| q.rect.right());
@@ -467,8 +468,7 @@ fn paint_tray(fb: &mut Framebuffer, layout: &BarLayout, bar: &Bar) {
         return;
     }
     if let (Some(open), Some(r)) = (bar.xp_arrow, layout.tray_arrow) {
-        let hot = bar.pointer == Some(PointerPart::TrayArrow);
-        let state = if hot && bar.pointer_down { 2 } else { i32::from(hot) };
+        let state = crate::notify_icons::slide::face(bar, r);
         let pic = icon_of(if open { ARROW_OPEN_PIC.bytes() } else { ARROW_PIC.bytes() }, ARROW_W);
         lay(fb, &pic, state * ARROW_H, ARROW_H, r.x, r.y, true);
     }

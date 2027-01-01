@@ -313,3 +313,43 @@ Windows cannot identify these icons. = Windows kan inte identifiera de här ikon
 
 # Notification area save error
 Could not save the icon settings. The previous file was kept. = Det gick inte att spara ikoninställningarna. Den tidigare filen har behållits.
+
+# Windows XP and Vista notification settings
+&Customize Notifications... = Anpassa &meddelanden...
+Taskbar and Start Menu Properties = Egenskaper för Aktivitetsfältet och Start-menyn
+Icons = Ikoner
+You can keep the notification area uncluttered by hiding icons that you have not clicked recently. = Du kan hålla ordning i meddelandefältet genom att dölja ikoner som du inte har klickat på nyligen.
+&Hide inactive icons = &Dölj inaktiva ikoner
+&Customize... = &Anpassa...
+System icons = Systemikoner
+Select which system icons to always show. = Välj vilka systemikoner som alltid ska visas.
+Cloc&k = &Klocka
+&Volume = &Volym
+&Network = &Nätverk
+&Power = S&tröm
+Taskbar = Aktivitetsfältet
+Taskbar appearance = Aktivitetsfältets utseende
+A&uto-hide the taskbar = &Dölj aktivitetsfältet automatiskt
+Keep the &taskbar on top of other windows = Visa &alltid aktivitetsfältet överst
+&Group similar taskbar buttons = &Gruppera liknande knappar i aktivitetsfältet
+Show &Quick Launch = Visa Sna&bbstart
+&Show window previews (thumbnails) = Visa &förhandsgranskningar av fönster (miniatyrer)
+How do I customize the taskbar? = Hur anpassar jag aktivitetsfältet?
+Customize Notifications = Anpassa meddelanden
+Windows displays icons for active and urgent notifications, and hides inactive ones. You can change this behavior for items in the list below. = Windows visar ikoner för aktiva och brådskande meddelanden och döljer inaktiva ikoner. Du kan ändra det här för objekten i listan nedan.
+Select an item, then choose its notification behavior: = Markera ett objekt och välj hur meddelanden ska visas:
+Name = Namn
+Behavior = Beteende
+Current Items = Aktuella objekt
+Past Items = Tidigare objekt
+&Restore Defaults = Återställ &standardvärden
+Hide when inactive = Dölj om inaktiv
+Always hide = Dölj alltid
+Always show = Visa alltid
+&Customize Notification Icons... = Anpassa &meddelandeikoner...
+Customize Notification Icons = Anpassa meddelandeikoner
+Click an icon behavior to change it. = Klicka på en ikons beteende om du vill ändra det.
+Hide = Dölj
+Show = Visa
+&Default Settings = &Standardinställningar
+Icon = Ikon

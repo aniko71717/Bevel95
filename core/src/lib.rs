@@ -132,6 +132,7 @@ pub mod window_menu;
 pub mod jpeg;
 pub mod vista;
 pub mod vista_start;
+pub mod vista_taskbar;
 pub mod vista4;
 pub mod larger;
 pub mod xp;

@@ -15,6 +15,7 @@
 //! Bevel95's own (PROVISIONAL), on the Desktop Icons window's rules.
 
 pub mod area;
+pub mod slide;
 
 use crate::dialog::{self, TitleButtons};
 use crate::language::tr;

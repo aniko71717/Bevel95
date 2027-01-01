@@ -21,6 +21,13 @@ const fn vista(what: &'static str, bytes: &'static [u8]) -> Entry {
 }
 
 pub(crate) const ENTRIES: &[Entry] = &[
+    // Taskbar and Start Menu Properties. Vista Basic Reference PC at 800 x 600:
+    // Taskbar capture (10,116) 16 x 16 and (38,193) 335 x 33, Notification Area (29,174) 356 x 33.
+    vista("vista/properties-icon", include_bytes!("../assets/vista/properties-icon.rgba")),
+    // Vista Basic Customize Notification Icons, separator at (209,205) 5 x 25.
+    vista("vista/properties-header", include_bytes!("../assets/vista/properties-header.rgba")),
+    vista("vista/properties-taskbar", include_bytes!("../assets/vista/properties-taskbar.rgba")),
+    vista("vista/properties-tray", include_bytes!("../assets/vista/properties-tray.rgba")),
     // 1x30 (TaskBar part 1, picture 737): the bar, repeated across.
     vista("vista/bar", include_bytes!("../assets/vista/bar.rgba")),
     // 60x90: the orb's part inside the bar, 3 states of 30 (normal, under the pointer, pressed: also
