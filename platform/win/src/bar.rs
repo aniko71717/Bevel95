@@ -6246,7 +6246,8 @@ impl App {
     }
 }
 
-/// Take a snapshot when the list opens. Neither the tip nor the picture is saved to disk.
+/// Take a snapshot when the list opens. Neither the tip nor the picture is saved to disk. The pictures
+/// are the bar's own, at the size it draws them (under 7 and Vista drawn sharp: 16 times the size).
 pub fn own_indicators() -> Vec<(tray::Key, Icon, String)> {
     with_app(|app| {
         app.own_pictures.iter().map(|(key, picture)| {
@@ -6255,7 +6256,7 @@ pub fn own_indicators() -> Vec<(tray::Key, Icon, String)> {
                 POWER_KEY => bevel_core::status::power_tooltip(app.era, &app.power),
                 _ => bevel_core::language::tr("Volume").to_string(),
             };
-            (*key, picture.downscaled(16), tip)
+            (*key, picture.clone(), tip)
         }).collect()
     }).unwrap_or_default()
 }

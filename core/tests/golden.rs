@@ -8618,8 +8618,10 @@ fn seven_notify_window(basic: bool, list_open: bool) -> bevel_core::seven_notify
     use bevel_core::kit::{Form, Key, Mods};
     use bevel_core::seven_notify::{NotificationArea, Row};
     use bevel_core::tray_choice::Choice;
+    // Under Aero as on the screen since 2027-01-01: the glass of what stands behind the window, and
+    // programs' pictures given larger than 16 x 16.
     let glass = Glass {
-        glass: Framebuffer::new(1, 1, rgb(0x6F8DB4)),
+        glass: if basic { Framebuffer::new(1, 1, rgb(0x6F8DB4)) } else { hd_glass(100, 100, 800, 498) },
         at: (100, 100),
         screen: (1920, 1080),
         basic,
@@ -8634,7 +8636,7 @@ fn seven_notify_window(basic: bool, list_open: bool) -> bevel_core::seven_notify
     ]
     .into_iter()
     .map(|(art, name, tip, choice)| Row {
-        picture: Some(icon(art, 1)),
+        picture: Some(icon(art, if basic { 1 } else { 2 })),
         name: name.into(),
         tip: tip.into(),
         system: false,

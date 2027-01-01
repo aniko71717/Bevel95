@@ -854,14 +854,9 @@ fn draw(fb: &mut Framebuffer, rec: &Recorded, scale: Scale, letters: Letters, cl
     }
 }
 
-/// `icon` drawn at its final size in the screen rectangle `r` (square): shrunk (or grown) by area
-/// to the box, centred; only its columns within `clip`.
-fn draw_final(fb: &mut Framebuffer, icon: &Icon, r: Rect, clip: Rect) {
-    let side = r.w.min(r.h);
-    if side <= 0 || icon.width <= 0 || r.x >= clip.right() || r.right() <= clip.x {
-        return;
-    }
-    let pic = if icon.width == side && icon.height == side {
+/// `icon` made `side` square: as it is, shrunk by area, or enlarged smoothly.
+pub(crate) fn at_side(icon: &Icon, side: i32) -> Icon {
+    if icon.width == side && icon.height == side {
         icon.clone()
     } else if icon.width < side || icon.height < side {
         // A smaller picture (another program's 16 x 16 with no larger one proven its own,
@@ -871,7 +866,17 @@ fn draw_final(fb: &mut Framebuffer, icon: &Icon, r: Rect, clip: Rect) {
         crate::vista4::straight(&Pm { w: side, h: side, px: fb.pixels })
     } else {
         icon.downscaled(side)
-    };
+    }
+}
+
+/// `icon` drawn at its final size in the screen rectangle `r` (square): shrunk (or grown) by area
+/// to the box, centred; only its columns within `clip`.
+fn draw_final(fb: &mut Framebuffer, icon: &Icon, r: Rect, clip: Rect) {
+    let side = r.w.min(r.h);
+    if side <= 0 || icon.width <= 0 || r.x >= clip.right() || r.right() <= clip.x {
+        return;
+    }
+    let pic = at_side(icon, side);
     let (x, y) = (r.x + (r.w - pic.width) / 2, r.y + (r.h - pic.height) / 2);
     let (c0, c1) = ((clip.x - x).clamp(0, pic.width), (clip.right() - x).clamp(0, pic.width));
     if (c0, c1) == (0, pic.width) {

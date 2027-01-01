@@ -14,6 +14,7 @@ use crate::tray_choice::Choice;
 pub struct Row {
     pub name: String,
     pub tip: String,
+    /// As large as it is to be had: brought to the size really shown as it is painted.
     pub picture: Option<Icon>,
     pub system: bool,
     pub choice: Choice,
@@ -80,6 +81,18 @@ impl NotificationArea {
 
     pub fn changes(&self) -> impl Iterator<Item = (usize, Choice)> + '_ {
         self.choices.iter().copied().enumerate().filter(|&(i, c)| c != self.rows[i].choice)
+    }
+
+    /// The frame's glass, for the host that reads the screen behind the window.
+    pub fn glass_mut(&mut self) -> &mut Glass {
+        &mut self.glass
+    }
+
+    /// A row's larger picture, read after the window opened.
+    pub fn set_picture(&mut self, row: usize, picture: Icon) {
+        if let Some(r) = self.rows.get_mut(row) {
+            r.picture = Some(picture);
+        }
     }
 
     pub fn always(&self) -> bool {
@@ -540,7 +553,7 @@ impl NotificationArea {
     }
 
     fn paint_rows(&self, fb: &mut Framebuffer, font: &Font) {
-        use crate::kit_letters::{cell, note_master};
+        use crate::kit_letters::{cell, live_picture};
         let l = &self.layout;
         let list = l.list;
         fb.frame(list, aero::TEXT, aero::TEXT);
@@ -553,10 +566,8 @@ impl NotificationArea {
             let row = &self.rows[i];
             let r = l.combo(i - self.top);
             let y = r.y - 3;
-            if let Some(icon) = &row.picture
-                && !note_master(fb, Rect::new(141, y, 16, 16), icon)
-            {
-                fb.draw_icon(icon, 141, y);
+            if let Some(icon) = &row.picture {
+                live_picture(fb, 141, y, 16, icon);
             }
             cell(fb, font, Rect::new(167, y, 208, 15), &row.name, aero::TEXT);
             if row.tip != row.name {
@@ -719,6 +730,37 @@ mod tests {
                 let (_, factor, _, line) = crate::kit_letters::laid_text(op, crate::scale::Scale::from_quarters(q));
                 assert_eq!(factor, 1.);
                 assert_eq!(line, label(choice));
+            }
+        }
+    }
+
+    /// 2027-01-01 (the person's photograph at size 2): each picture is shown at the size really drawn,
+    /// its own pixels where it has them, never 16 x 16 enlarged; a soft edge keeps its colour.
+    #[test]
+    fn a_larger_picture_keeps_its_own_pixels_at_every_size() {
+        for q in [4, 5, 6, 7, 8, 12] {
+            let s = crate::scale::Scale::from_quarters(q);
+            let n = s.len(16);
+            // A fine pattern no 16 x 16 picture could hold; its last column half see-through red.
+            let pixels = (0..n * n)
+                .map(|k| match (k % n, k / n) {
+                    (x, _) if x == n - 1 => 0x80FF_0000,
+                    (x, y) if (x + y) % 2 == 0 => 0xFF00_0000,
+                    _ => 0xFF20_C040,
+                })
+                .collect();
+            let mut f = form(1);
+            f.set_picture(0, Icon { width: n, height: n, pixels });
+            let big = crate::kit_letters::sharp(f.size(), s, true, |fb| f.paint_window(fb));
+            let (x0, y0) = (s.at(141), s.at(f.layout.combo(0).y - 3));
+            for y in 0..n {
+                for x in 0..n - 1 {
+                    let want = if (x + y) % 2 == 0 { 0xFF00_0000 } else { 0xFF20_C040 };
+                    assert_eq!(big.get(x0 + x, y0 + y), want, "{q}/4 at {x}, {y}");
+                }
+                let p = big.get(x0 + n - 1, y0 + y);
+                let (r, g, b) = (p >> 16 & 255, p >> 8 & 255, p & 255);
+                assert!(r >= 254 && g.abs_diff(127) <= 1 && b.abs_diff(127) <= 1, "{q}/4: half red over white, {p:08X}");
             }
         }
     }

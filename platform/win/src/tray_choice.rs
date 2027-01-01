@@ -146,7 +146,7 @@ pub fn order_of(icon: &TrayIcon) -> Option<usize> {
 }
 
 /// Whether a program's path is on the network: a server that is away keeps the caller waiting.
-fn on_the_network(program: &str) -> bool {
+pub fn on_the_network(program: &str) -> bool {
     program.starts_with(r"\\")
 }
 
@@ -317,6 +317,7 @@ pub fn dragged(key: crate::tray::Key, choice: Option<Choice>, order: &[crate::tr
 /// now, and its choice.
 pub struct Listed {
     pub who: Identity,
+    /// Of any size: each list brings it to the size it draws.
     pub picture: Option<Icon>,
     /// Its program's name ("" when Windows did not name it: `shown_name` stands in).
     pub name: String,
@@ -376,7 +377,8 @@ fn rows(list: &Choices, icons: Vec<(Identity, TrayIcon)>, picture: impl Fn(&str)
         rows.push(Listed {
             choice: list.choice(&who),
             name: if system { "Volume".into() } else { name_of(&who.program) },
-            picture: icon.picture.as_ref().map(|p| p.downscaled(16)),
+            // As large as it is to be had: the larger one the bar proved the same, else as given.
+            picture: crate::bar::larger_tray_picture(icon.key()).or(icon.picture),
             running: true,
             system,
             tip: if system && icon.tip.trim().is_empty() { "Volume".into() } else { icon.tip },

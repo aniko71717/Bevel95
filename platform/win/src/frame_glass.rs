@@ -1,4 +1,4 @@
-//! Live Aero frames of the two sheets and Quick Search. All capture and blur stays on the
+//! Live Aero frames of the two sheets, Quick Search and Notification Area Icons. All capture and blur stays on the
 //! existing glass worker. At most one read per window, plus a bit asking for the latest place.
 use bevel_core::aero_controls::Glass;
 use bevel_core::fb::{Framebuffer, Rect};
@@ -66,9 +66,11 @@ pub enum Slot {
     Taskbar,
     Settings,
     Search,
+    /// Windows 7's Notification Area Icons (2027-01-01: until then one colour, never read).
+    NotificationArea,
 }
 
-static READS: [Mutex<Reads>; 3] = [const { Mutex::new(NO_READS) }; 3];
+static READS: [Mutex<Reads>; 4] = [const { Mutex::new(NO_READS) }; 4];
 
 impl Reads {
     fn reset(&mut self, hwnd: usize) {
@@ -131,7 +133,7 @@ impl Slot {
         ask_glass(self, hwnd, true);
     }
 
-    pub fn refresh(self, hwnd: HWND, frame: &mut Option<Glass>, s: Scale) {
+    pub fn refresh(self, hwnd: HWND, frame: Option<&mut Glass>, s: Scale) {
         let Some(old) = frame else {
             self.close(hwnd);
             return;
@@ -162,8 +164,8 @@ impl Slot {
         }
     }
 
-    pub fn take(self, hwnd: HWND, frame: &mut Option<Glass>) -> bool {
-        let Some(now) = frame.as_mut().filter(|g| !g.basic && live_glass()) else { return false };
+    pub fn take(self, hwnd: HWND, frame: Option<&mut Glass>) -> bool {
+        let Some(now) = frame.filter(|g| !g.basic && live_glass()) else { return false };
         let ready = {
             let mut r = self.reads();
             if r.hwnd != hwnd as usize {
@@ -172,10 +174,15 @@ impl Slot {
             r.ready.take()
         };
         ask_glass(self, hwnd, false);
-        let Some(glass) = ready else { return false };
-        *now = Glass { active: now.active, ..glass };
-        true
+        hand_over(now, ready)
     }
+}
+
+/// The window's frame takes the glass just read, if there is one; it stays in front or behind as it is.
+pub(crate) fn hand_over(now: &mut Glass, ready: Option<Glass>) -> bool {
+    let Some(glass) = ready else { return false };
+    *now = Glass { active: now.active, ..glass };
+    true
 }
 
 /// Where the window `hwnd` is on the screen.

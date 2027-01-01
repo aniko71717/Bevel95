@@ -38,6 +38,60 @@ pub fn listed(era: bevel_core::theme::Era) -> (Vec<tray_choice::Listed>, usize) 
     (rows, unknown)
 }
 
+/// The pictures of remembered programs that are not running, at the size a list drawn sharp above
+/// size 1 shows them (`find_window::sharp_side`): read from each program's own file on the store's
+/// thread, taken as they arrive; until then, and where the file has none, its 16 x 16 one stands.
+#[derive(Default)]
+pub struct Late {
+    side: i32,
+    /// Each row still waiting and its program's file.
+    rows: Vec<(usize, String)>,
+}
+
+/// The timer that takes them (`Late::take`), set only while one is waited for.
+pub const LATE_TIMER: (usize, u32) = (1, 50);
+
+impl Late {
+    /// What `listed` still wants for pictures `side` square (None: 16 x 16 is what is drawn).
+    pub fn new(listed: &[tray_choice::Listed], side: Option<i32>) -> Late {
+        let Some(side) = side else { return Late::default() };
+        let wanted = |l: &tray_choice::Listed| {
+            !l.running && !tray_choice::on_the_network(&l.who.program) && crate::seven_store::is_file(&l.who.program)
+        };
+        let rows = listed.iter().enumerate().filter(|(_, l)| wanted(l)).map(|(i, l)| (i, l.who.program.clone())).collect();
+        Late { side, rows }
+    }
+
+    /// What the store is asked for: each file and the side.
+    pub fn asked(&self) -> Vec<(String, i32)> {
+        self.rows.iter().map(|(_, file)| (file.clone(), self.side)).collect()
+    }
+
+    pub fn waiting(&self) -> bool {
+        !self.rows.is_empty()
+    }
+
+    /// The pictures that arrived, with their rows; asks the store for the rest.
+    pub fn take(&mut self) -> Vec<(usize, bevel_core::fb::Icon)> {
+        use crate::seven_store::{Asker, may_come, picture_at, want_sized};
+        let (side, mut arrived) = (self.side, Vec::new());
+        self.rows.retain(|(i, file)| match picture_at(file, side) {
+            Some(picture) => {
+                arrived.push((*i, picture));
+                false
+            }
+            None => may_come(file, side),
+        });
+        want_sized(Asker::NotificationIcons, &self.asked());
+        arrived
+    }
+
+    /// The window closes: the store forgets them.
+    pub fn forget() {
+        crate::seven_store::want_sized(crate::seven_store::Asker::NotificationIcons, &[]);
+    }
+}
+
 /// Short-lived click destination, separate from a saved choice.
 #[derive(Clone, Debug)]
 pub struct Target {
@@ -73,7 +127,7 @@ pub fn hidden_menu() -> Option<(Vec<Target>, bevel_core::paint::Menu)> {
         let (who, label, picture) = if let Some((_, picture, tip)) = own.iter().find(|i| i.0 == key) {
             let who = tray_choice::own_identity(key).or_else(|| icons.iter().find(|i| i.key() == key).and_then(tray_choice::identity));
             let Some(who) = who else { continue };
-            (who, area::menu_label(tip, ""), Some(picture.clone()))
+            (who, area::menu_label(tip, ""), Some(picture.downscaled(16)))
         } else {
             let Some(icon) = icons.iter().find(|i| i.key() == key) else { continue };
             let Some(who) = tray_choice::identity(icon) else { continue };
@@ -113,6 +167,19 @@ impl Hosted for NotifyHost {
 pub struct XpNotifyHost {
     form: SevenFramed<XpNotifyWindow>,
     who: Vec<(Identity, String)>,
+    late: Late,
+}
+
+impl XpNotifyHost {
+    /// Takes up the larger pictures that arrived; true if any did.
+    fn take_pictures(&mut self) -> bool {
+        let arrived = self.late.take();
+        let any = !arrived.is_empty();
+        for (i, picture) in arrived {
+            self.form.rows[i].picture = Some(picture);
+        }
+        any
+    }
 }
 
 impl Hosted for XpNotifyHost {
@@ -141,6 +208,18 @@ impl Hosted for XpNotifyHost {
             XpPart::Cancel | XpPart::TitleClose => kit::close::<XpNotifyHost>(),
             _ => {}
         }
+    }
+    fn timers() -> &'static [(usize, u32)] {
+        &[LATE_TIMER]
+    }
+    fn timer_needed(&self, id: usize) -> bool {
+        id != LATE_TIMER.0 || self.late.waiting()
+    }
+    fn timer(&mut self, id: usize) -> bool {
+        id == LATE_TIMER.0 && self.take_pictures()
+    }
+    fn closing(&mut self, _hwnd: HWND) {
+        Late::forget();
     }
 }
 
@@ -184,6 +263,7 @@ pub fn open_for(owner: HWND) {
             })
             .collect();
         let count = rows.len();
+        let late = Late::new(&listed, crate::find_window::sharp_side(vista).map(|(side, _)| side));
         let system = listed.iter().map(|l| l.system).collect();
         let who = listed.into_iter().map(|l| (l.who, l.name)).collect();
         let form = if vista {
@@ -191,7 +271,8 @@ pub fn open_for(owner: HWND) {
         } else {
             SevenFramed::new(XpNotifyWindow::new(era, rows).with_system(system), None)
         };
-        let host = XpNotifyHost { form, who };
+        let mut host = XpNotifyHost { form, who, late };
+        host.take_pictures();
         let at = |w, h| place(owner, w, h);
         let opened = if owner.is_null() && vista {
             // Vista gave the window opened from the clock its own task button.
@@ -211,7 +292,8 @@ pub fn open_for(owner: HWND) {
         .iter()
         .map(|l| {
             let shown = if l.system { l.choice != Choice::Hide } else { rule.ticked(l.choice) };
-            (Row { picture: l.picture.clone(), name: l.shown_name(), running: l.running }, shown)
+            // (95, 98 and 2000: 16 x 16 as on their bar, doubled with the window)
+            (Row { picture: l.picture.as_ref().map(|p| p.downscaled(16)), name: l.shown_name(), running: l.running }, shown)
         })
         .collect();
     let who = listed.into_iter().map(|l| (l.who, l.name)).collect();

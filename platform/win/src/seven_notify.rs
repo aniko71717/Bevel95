@@ -10,7 +10,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::bar::with_app;
+use crate::frame_glass::{GLASS_PACE, GLASS_TIMER, Slot};
 use crate::kit::{self, Hosted, Kind};
+use crate::notify_window::{LATE_TIMER, Late};
 use crate::properties_window::SettingsHost;
 use crate::seven_taskbar_window::SevenTaskbarHost;
 
@@ -18,6 +20,19 @@ struct SevenNotifyHost {
     form: NotificationArea,
     identities: Vec<(Identity, String)>,
     sheets: [Option<HWND>; 2],
+    late: Late,
+}
+
+impl SevenNotifyHost {
+    /// Takes up the larger pictures that arrived; true if any did.
+    fn take_pictures(&mut self) -> bool {
+        let arrived = self.late.take();
+        let any = !arrived.is_empty();
+        for (i, picture) in arrived {
+            self.form.set_picture(i, picture);
+        }
+        any
+    }
 }
 
 // A sheet that opened this window would otherwise stay in front of it.
@@ -105,6 +120,43 @@ impl Hosted for SevenNotifyHost {
         }
     }
 
+    // Under Aero the frame shows the screen behind it, by the rules of the two sheets and Quick
+    // Search (`frame_glass`): read as it opens, moves, or something behind it changes.
+    fn created(hwnd: HWND) {
+        Self::placement_changed(hwnd);
+    }
+    fn placement_changed(hwnd: HWND) {
+        if let Some(look) = kit::look_of::<Self>() {
+            kit::update::<Self>(|h| Slot::NotificationArea.refresh(hwnd, Some(h.form.glass_mut()), look.scale));
+        }
+    }
+    fn moving(hwnd: HWND) {
+        Slot::NotificationArea.moving(hwnd);
+    }
+    fn closing(&mut self, hwnd: HWND) {
+        Slot::NotificationArea.close(hwnd);
+        Late::forget();
+    }
+    fn timers() -> &'static [(usize, u32)] {
+        &[LATE_TIMER]
+    }
+    fn timer_needed(&self, id: usize) -> bool {
+        id != LATE_TIMER.0 || self.late.waiting()
+    }
+    fn glass_timer(id: usize) -> bool {
+        id == GLASS_TIMER
+    }
+    fn timer(&mut self, id: usize) -> bool {
+        if id == LATE_TIMER.0 {
+            return self.take_pictures();
+        }
+        let Some(hwnd) = kit::hwnd::<Self>() else { return false };
+        if id == GLASS_PACE {
+            Slot::NotificationArea.pace(hwnd);
+        }
+        id == GLASS_TIMER && Slot::NotificationArea.take(hwnd, Some(self.form.glass_mut()))
+    }
+
     fn closed(&mut self) {
         restore(self.sheets);
     }
@@ -133,6 +185,7 @@ pub fn open() {
     }
     let (Some(glass), Some(look)) = (kit::seven_glass(), kit::look_framed(true)) else { return };
     let (icons, _) = crate::notify_window::listed(era);
+    let late = Late::new(&icons, crate::find_window::sharp_side(true).map(|(side, _)| side));
     let (rows, identities) = icons
         .into_iter()
         .map(|icon| {
@@ -155,7 +208,9 @@ pub fn open() {
         })
         .unwrap_or((0, 0))
     };
-    if kit::open_as(Kind::Window, SevenNotifyHost { form, identities, sheets }, look, place).is_none() {
+    let mut host = SevenNotifyHost { form, identities, sheets, late };
+    host.take_pictures();
+    if kit::open_as(Kind::Window, host, look, place).is_none() {
         restore(sheets);
         crate::log::log("Notification Area Icons could not be opened");
     }
@@ -164,4 +219,57 @@ pub fn open() {
 /// A look change or shutdown discards pending choices just like Cancel.
 pub fn close() {
     kit::close::<SevenNotifyHost>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevel_core::aero_controls::Glass;
+    use bevel_core::fb::Framebuffer;
+    use bevel_core::kit::Form;
+
+    /// 2027-01-01 (the person's photograph: a plain frame under Aero): the window's frame takes the
+    /// glass read behind it, and the window is an ordinary one.
+    #[test]
+    fn the_frame_takes_the_glass_read_behind_it_and_the_window_is_not_topmost() {
+        let glass = |color, active| Glass {
+            glass: Framebuffer::new(4, 4, color),
+            at: (0, 0),
+            screen: (1920, 1080),
+            basic: false,
+            active,
+            vista: false,
+        };
+        let form = NotificationArea::new(glass(0xFF11_1111, false), Vec::new(), false);
+        let mut host = SevenNotifyHost { form, identities: Vec::new(), sheets: [None; 2], late: Late::default() };
+        assert!(SevenNotifyHost::glass_timer(GLASS_TIMER), "a new glass alone is told from any other change");
+        assert!(crate::frame_glass::hand_over(host.form.glass_mut(), Some(glass(0xFF22_3344, true))));
+        let now = host.form().frame_glass().expect("the 7 frame's glass");
+        assert_eq!((now.glass.get(2, 2), now.active), (0xFF22_3344, false), "the new glass, still behind");
+        assert!(!host.timer_needed(LATE_TIMER.0), "nothing waited for: no timer runs");
+        let (ex, _, owner) = kit::styles(&Kind::Window);
+        assert!(ex & windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST == 0 && owner.is_null());
+    }
+
+    /// The store is asked for each remembered program's picture at the size really drawn, and never
+    /// for a running program's (the bar has it), one on the network, or at size 1.
+    #[test]
+    fn a_remembered_program_s_picture_is_asked_for_at_the_size_drawn() {
+        use bevel_core::scale::Scale;
+        let listed = |program: &str, running: bool| crate::tray_choice::Listed {
+            who: Identity::new(program, [0; 16], 1),
+            picture: None,
+            name: String::new(),
+            running,
+            system: false,
+            choice: bevel_core::tray_choice::Choice::Default,
+            tip: String::new(),
+        };
+        let icons = [listed(r"D:\Home\Runs.exe", true), listed(r"D:\Home\Mail.exe", false), listed(r"\\server\share\Tool.exe", false)];
+        for (quarters, side) in [(5, 20), (6, 24), (8, 32), (12, 48)] {
+            let late = Late::new(&icons, Some(Scale::from_quarters(quarters).len(16)));
+            assert_eq!(late.asked(), [(r"D:\Home\Mail.exe".to_string(), side)], "{quarters}/4");
+        }
+        assert!(!Late::new(&icons, None).waiting(), "size 1: nothing larger");
+    }
 }

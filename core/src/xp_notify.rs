@@ -87,6 +87,7 @@ pub enum Part {
 /// One icon of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
+    /// Its picture, as large as it is to be had (drawn 16 x 16 at size 1).
     pub picture: Option<Icon>,
     /// Its name as XP showed it: its tooltip (else its program's name).
     pub name: String,
@@ -359,7 +360,13 @@ impl XpNotifyWindow {
                         fb.fill(field, if focused { crate::luna_controls::SELECTION } else { c.face });
                     }
                     if let Some(p) = &row.picture {
-                        fb.draw_icon(p, r.x + 5, r.y);
+                        // Above size 1 a program's picture given larger than 16 is laid at the final
+                        // size, as XP's other live pictures; a 16 x 16 one stays enlarged with the window.
+                        let small = p.downscaled(16);
+                        crate::luna::note_xp_icon(fb, (0, 0), &small, r.x + 5, r.y, |n| {
+                            (p.width > 16).then(|| crate::seven4::bar::at_side(p, n))
+                        });
+                        fb.draw_icon(&small, r.x + 5, r.y);
                     }
                     let name = font.elide(&row.name, m.behavior_x - 27);
                     font.draw(fb, r.x + 23, r.y + 2, &name, ink);

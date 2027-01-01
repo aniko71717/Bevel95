@@ -134,7 +134,7 @@ impl<const OWN: bool> Hosted for SheetHost<OWN> {
         }
         if id == GLASS_TIMER {
             let Some(hwnd) = kit::hwnd::<Self>() else { return false };
-            return Slot::sheet(OWN).take(hwnd, &mut self.form.seven);
+            return Slot::sheet(OWN).take(hwnd, self.form.seven.as_mut());
         }
         if id == GLASS_PACE {
             if let Some(hwnd) = kit::hwnd::<Self>() {
@@ -336,7 +336,7 @@ fn seven_frame() -> Option<Glass> {
 fn refresh_glass<const OWN: bool>() {
     let Some(hwnd) = kit::hwnd::<SheetHost<OWN>>() else { return };
     let Some(look) = kit::look_of::<SheetHost<OWN>>() else { return };
-    kit::update::<SheetHost<OWN>>(|h| Slot::sheet(OWN).refresh(hwnd, &mut h.form.seven, look.scale));
+    kit::update::<SheetHost<OWN>>(|h| Slot::sheet(OWN).refresh(hwnd, h.form.seven.as_mut(), look.scale));
 }
 
 /// Where a window goes. Taskbar Properties: as Windows put it, at the left just above the

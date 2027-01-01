@@ -133,7 +133,7 @@ impl XpNotifyWindow {
                     let row = &self.rows[i];
                     let chosen = self.sel == Some(i);
                     if let Some(p) = &row.picture {
-                        fb.draw_icon(p, r.x + 5, r.y);
+                        crate::kit_letters::live_picture(fb, r.x + 5, r.y, 16, p);
                     }
                     let selected = chosen && !self.open && self.focus == Part::List && self.active;
                     if selected {

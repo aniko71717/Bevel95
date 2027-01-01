@@ -327,6 +327,27 @@ pub(crate) fn note_master(fb: &Framebuffer, r: Rect, master: &crate::fb::Icon) -
     picture_op(fb, r, master, true, None)
 }
 
+/// A program's own picture (straight alpha, whatever size it was given in) in the box `side` square at
+/// (`x`, `y`): noted whole and brought to the final size from its own pixels, premultiplied first as the
+/// 7 tray's are (`seven4::menu::picture`: no light fringe on a soft edge); drawn at `side` where
+/// nothing is noted.
+pub(crate) fn live_picture(fb: &mut Framebuffer, x: i32, y: i32, side: i32, icon: &crate::fb::Icon) {
+    if icon.width <= 0 || icon.height <= 0 {
+        return;
+    }
+    if !picturing() {
+        fb.draw_icon(&icon.downscaled(side), x, y);
+        return;
+    }
+    let premultiplied = |p: u32| {
+        let a = p >> 24;
+        let c = |s: u32| ((((p >> s) & 255) * a + 127) / 255) << s;
+        a << 24 | c(16) | c(8) | c(0)
+    };
+    let pixels = icon.pixels.iter().map(|&p| premultiplied(p)).collect();
+    note_master(fb, Rect::new(x, y, side, side), &crate::fb::Icon { width: icon.width, height: icon.height, pixels });
+}
+
 /// A bounded set of shared icons. Resolve each once at the actual screen
 /// size without copying its full master into every visible item.
 #[derive(Clone, Debug)]

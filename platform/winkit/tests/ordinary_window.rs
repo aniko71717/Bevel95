@@ -8,14 +8,17 @@
 
 use std::ptr::null_mut;
 
+use bevel_core::aero_controls::Glass;
+use bevel_core::fb::Framebuffer;
 use bevel_core::scale::Scale;
+use bevel_core::seven::framed::SevenFramed;
 use bevel_core::theme::{BarStyle, Depth, Era};
 use bevel_core::welcome::{Answers, Part, Welcome, WelcomeWindow};
 use bevel_winkit::kit::{self, Hosted, Kind};
 use bevel_winkit::look;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 macro_rules! host {
@@ -92,6 +95,53 @@ fn an_ordinary_window_and_its_dialog_are_not_above_every_window() {
     assert_ne!(ex_style(above) & WS_EX_TOOLWINDOW, 0);
     kit::close::<Above>();
     pump();
+}
+
+/// The same window in Windows 7's frame, as the bar's Notification Area Icons (2027-01-01).
+struct Framed {
+    form: SevenFramed<WelcomeWindow>,
+}
+impl Hosted for Framed {
+    type F = SevenFramed<WelcomeWindow>;
+    fn form(&self) -> &Self::F {
+        &self.form
+    }
+    fn form_mut(&mut self) -> &mut Self::F {
+        &mut self.form
+    }
+    fn activate(_part: Part) {}
+}
+
+/// Under the 7 look with Aero above size 1 an ordinary window is shown the way the windows above every
+/// other are (layered, its frame from the masters over its glass), and stays an ordinary window.
+#[test]
+fn an_ordinary_window_of_the_7_look_has_the_glass_frame_and_is_not_above_every_window() {
+    bevel_core::aero_controls::set_upscaled(true);
+    for (quarters, layered) in [(8, true), (6, true), (4, false)] {
+        let (welcome, _) = form();
+        let look = kit::Look {
+            theme: bevel_core::theme::WIN7_DIALOGS,
+            regular: bevel_core::text::tahoma_cleartype(false).clone(),
+            bold: bevel_core::text::tahoma_cleartype(true).clone(),
+            scale: Scale::from_quarters(quarters),
+        };
+        let glass = Glass {
+            glass: Framebuffer::new(1, 1, 0xFF6F_8DB4),
+            at: (0, 0),
+            screen: (1920, 1080),
+            basic: false,
+            active: true,
+            vista: false,
+        };
+        let framed = Framed { form: SevenFramed::new(welcome, Some(glass)) };
+        let window = kit::open_as(Kind::Window, framed, look, |_, _| (-6000, -6000)).expect("the window");
+        pump();
+        let ex = ex_style(window);
+        assert_eq!(ex & WS_EX_LAYERED != 0, layered, "{quarters}/4");
+        assert_eq!(ex & WS_EX_TOPMOST, 0, "{quarters}/4: not above every window");
+        kit::close::<Framed>();
+        pump();
+    }
 }
 
 #[test]

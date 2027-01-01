@@ -70,7 +70,7 @@ impl Hosted for FindHost {
     }
     fn placement_changed(hwnd: HWND) {
         if let Some(look) = kit::look_of::<Self>() {
-            kit::update::<Self>(|h| Slot::Search.refresh(hwnd, &mut h.form.seven, look.scale));
+            kit::update::<Self>(|h| Slot::Search.refresh(hwnd, h.form.seven.as_mut(), look.scale));
         }
     }
     fn moving(hwnd: HWND) {
@@ -95,7 +95,7 @@ impl Hosted for FindHost {
     }
     fn timer(&mut self, id: usize) -> bool {
         if id == GLASS_TIMER {
-            return kit::hwnd::<Self>().is_some_and(|hwnd| Slot::Search.take(hwnd, &mut self.form.seven));
+            return kit::hwnd::<Self>().is_some_and(|hwnd| Slot::Search.take(hwnd, self.form.seven.as_mut()));
         }
         if id == GLASS_PACE {
             if let Some(hwnd) = kit::hwnd::<Self>() {
@@ -165,11 +165,11 @@ fn windows_file(key: &str) -> String {
     }
 }
 
-/// The side of Quick Search's row pictures at the final size when its look is drawn sharp above size
-/// 1, and the bar's style: under 7 and Vista with their dress drawn from the masters
-/// (`seven_drawn`, `vista_drawn` upscaled), under XP at a whole size with `xp_drawn = upscaled`.
+/// The side of a list's row pictures (Quick Search's, the lists of notification icons') at the final
+/// size when the look is drawn sharp above size 1, and the bar's style: under 7 and Vista with their
+/// dress drawn from the masters (`seven_drawn`, `vista_drawn` upscaled), under XP at a whole size with `xp_drawn = upscaled`.
 /// None otherwise (the classic looks keep exact pixel doubling; `exact` as before).
-fn sharp_side(framed: bool) -> Option<(i32, bevel_core::theme::BarStyle)> {
+pub(crate) fn sharp_side(framed: bool) -> Option<(i32, bevel_core::theme::BarStyle)> {
     use bevel_core::theme::BarStyle;
     let (style, scale) = with_app(|app| (app.bar_style, app.scale))?;
     if scale.quarters() <= 4 {
