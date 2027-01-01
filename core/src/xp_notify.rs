@@ -115,7 +115,9 @@ pub struct XpNotifyWindow {
     sel: Option<usize>,
     top: usize,
     open: bool,
-    /// Index into CHOICES while the list is open. Esc discards a tentative change.
+    /// Which rows are Bevel95's own speaker, network and battery (`with_system`).
+    system: Vec<bool>,
+    /// Index into `options` while the list is open. Esc discards a tentative change.
     highlight: usize,
     focus: Part,
     pressed: Option<Part>,
@@ -144,6 +146,7 @@ impl XpNotifyWindow {
             sel: None,
             top: 0,
             open: false,
+            system: vec![false; rows.len()],
             highlight: 0,
             focus: Part::List,
             pressed: None,
@@ -151,6 +154,35 @@ impl XpNotifyWindow {
             keys: false,
             rows,
         }
+    }
+
+    /// Marks the rows that are Bevel95's own speaker, network and battery (one answer per row). They
+    /// show until they are hidden on purpose, in every look, so they have two behaviors, not three,
+    /// and one left alone reads "Always show".
+    pub fn with_system(mut self, system: Vec<bool>) -> Self {
+        self.system = system;
+        self.system.resize(self.rows.len(), false);
+        self
+    }
+
+    /// The behaviors row `row` can have.
+    fn options(&self, row: usize) -> &'static [Choice] {
+        if self.system[row] { &CHOICES[1..] } else { &CHOICES }
+    }
+
+    /// The behavior row `row` shows: a system icon left alone is always shown.
+    fn shown(&self, row: usize) -> Choice {
+        match self.choices[row] {
+            Choice::Default if self.system[row] => Choice::Show,
+            c => c,
+        }
+    }
+
+    /// Row `row` takes the behavior at `index` of its `options`. A system icon that was left alone
+    /// and is set to "Always show" again stays left alone: no line is remembered for it.
+    fn choose(&mut self, row: usize, index: usize) {
+        let choice = self.options(row)[index];
+        self.choices[row] = if self.system[row] && choice == Choice::Show && self.opened[row] == Choice::Default { Choice::Default } else { choice };
     }
 
     pub fn vista(era: Era, rows: Vec<(Row, Choice)>) -> Self {
@@ -183,6 +215,11 @@ impl XpNotifyWindow {
     /// backwards from a requested row to keep it visible when moving down by keyboard.
     fn fit<'a>(&self, lines: impl Iterator<Item = &'a Line>) -> usize {
         let mut room = self.metrics.list.h - 2 - self.metrics.header_h;
+        if self.vista {
+            // Thirteen rows fill Vista's list exactly: the selected row's field, taller than its
+            // row, would lie over the list's bottom line.
+            room -= vista::FIELD_H - self.metrics.row_h;
+        }
         lines
             .take_while(|&&l| {
                 room -= self.line_height(l);
@@ -259,7 +296,7 @@ impl XpNotifyWindow {
 
     fn choice_rect(&self, i: usize) -> Option<Rect> {
         let field = self.behavior_rect()?;
-        let h = CHOICES.len() as i32 * CHOICE_H + 2;
+        let h = self.sel.map_or(CHOICES.len(), |row| self.options(row).len()) as i32 * CHOICE_H + 2;
         // Open upward near the bottom so the list and Restore Defaults never overlap.
         let y = if field.bottom() + h <= self.metrics.restore.y { field.bottom() } else { field.y - h };
         Some(Rect::new(field.x + 1, y + 1 + i as i32 * CHOICE_H, field.w - 2, CHOICE_H))
@@ -270,7 +307,7 @@ impl XpNotifyWindow {
             self.close_open_list(true);
         } else if let Some(row) = self.sel {
             self.select(row);
-            self.highlight = CHOICES.iter().position(|&c| c == self.choices[row]).unwrap_or(0);
+            self.highlight = self.options(row).iter().position(|&c| c == self.shown(row)).unwrap_or(0);
             self.open = true;
         }
     }
@@ -327,7 +364,7 @@ impl XpNotifyWindow {
                     let name = font.elide(&row.name, m.behavior_x - 27);
                     font.draw(fb, r.x + 23, r.y + 2, &name, ink);
                     if !selected {
-                        font.draw(fb, divider + 6, r.y + 2, behavior(self.choices[i]), c.text);
+                        font.draw(fb, divider + 6, r.y + 2, behavior(self.shown(i)), c.text);
                     }
                 }
             }
@@ -337,12 +374,13 @@ impl XpNotifyWindow {
             dialog::well(fb, field, c);
             let button = Rect::new(field.right() - 19, field.y + 1, 18, field.h - 2);
             dialog::drop_down(fb, button, c, false);
-            font.draw(fb, field.x + 4, field.y + 4, behavior(self.choices[row]), c.text);
+            font.draw(fb, field.x + 4, field.y + 4, behavior(self.shown(row)), c.text);
             if self.open
                 && let Some(first) = self.choice_rect(0)
             {
-                fb.fill(Rect::new(field.x, first.y - 1, field.w, 3 * CHOICE_H + 2), c.text);
-                for (i, &ch) in CHOICES.iter().enumerate() {
+                let options = self.options(row);
+                fb.fill(Rect::new(field.x, first.y - 1, field.w, options.len() as i32 * CHOICE_H + 2), c.text);
+                for (i, &ch) in options.iter().enumerate() {
                     let Some(r) = self.choice_rect(i) else { continue };
                     let on = i == self.highlight;
                     fb.fill(r, if on { crate::luna_controls::SELECTION } else { c.window });
@@ -437,7 +475,7 @@ impl Form for XpNotifyWindow {
             Part::ScrollThumb => scroll()?.thumb,
             Part::Line(k) => return self.line_rect(k),
             Part::Behavior => return self.behavior_rect(),
-            Part::Choice(i) if self.open && i < CHOICES.len() => return self.choice_rect(i),
+            Part::Choice(i) if self.open && self.sel.is_some_and(|row| i < self.options(row).len()) => return self.choice_rect(i),
             Part::Choice(_) => return None,
         })
     }
@@ -468,7 +506,7 @@ impl Form for XpNotifyWindow {
             && take
             && let Some(row) = self.sel
         {
-            self.choices[row] = CHOICES[self.highlight];
+            self.choose(row, self.highlight);
         }
         self.open = false;
     }
@@ -519,11 +557,12 @@ impl Form for XpNotifyWindow {
         let rows: Vec<usize> =
             self.lines.iter().filter_map(|l| if let Line::Row(i) = l { Some(*i) } else { None }).collect();
         if self.open {
+            let last = self.sel.map_or(0, |row| self.options(row).len() - 1);
             match key {
                 Key::Up => self.highlight = self.highlight.saturating_sub(1),
-                Key::Down => self.highlight = (self.highlight + 1).min(CHOICES.len() - 1),
+                Key::Down => self.highlight = (self.highlight + 1).min(last),
                 Key::Home => self.highlight = 0,
-                Key::End => self.highlight = CHOICES.len() - 1,
+                Key::End => self.highlight = last,
                 Key::Enter | Key::F4 => self.close_open_list(true),
                 Key::Escape => self.close_open_list(false),
                 _ => return None,
@@ -708,6 +747,47 @@ mod tests {
         w.restore_defaults();
         assert_eq!(w.choices, vec![Choice::Default; 3]);
         assert_eq!((w.enter(), w.escape()), (Part::Ok, Part::Cancel));
+    }
+
+    /// Bevel95's own speaker shows until it is hidden on purpose, under XP too: its row never offers
+    /// nor claims "Hide when inactive".
+    #[test]
+    fn a_system_icon_is_shown_or_hidden_and_reads_always_show_when_left_alone() {
+        let row = |name: &str| Row { picture: None, name: name.into(), current: true };
+        let mut w = XpNotifyWindow::new(Era::Win2000, vec![(row("Volume"), Choice::Default), (row("Mail"), Choice::Default)])
+            .with_system(vec![true, false]);
+        assert_eq!((w.shown(0), w.shown(1)), (Choice::Show, Choice::Default));
+        w.key(Key::Home, Mods::default());
+        w.key(Key::F4, Mods::default());
+        assert_eq!(w.highlight, 1, "opens on Always show");
+        assert!(w.rect(Part::Choice(1)).is_some() && w.rect(Part::Choice(2)).is_none());
+        w.key(Key::End, Mods::default());
+        w.key(Key::Enter, Mods::default());
+        assert!(w.changes().is_empty(), "left alone stays left alone");
+        w.key(Key::F4, Mods::default());
+        w.key(Key::Up, Mods::default());
+        w.key(Key::Enter, Mods::default());
+        assert_eq!(w.changes(), [(0, Choice::Hide)]);
+        w.restore_defaults();
+        assert!(w.changes().is_empty());
+        w.key(Key::Down, Mods::default());
+        w.key(Key::F4, Mods::default());
+        assert!(w.rect(Part::Choice(2)).is_some(), "a program's icon keeps XP's three");
+    }
+
+    /// Vista's list holds 13 rows exactly; the field of the last one stays inside the list.
+    #[test]
+    fn the_selected_rows_field_never_leaves_the_list() {
+        let rows = |n: usize| (0..n).map(|i| (Row { picture: None, name: format!("Program {i}"), current: true }, Choice::Default)).collect::<Vec<_>>();
+        for n in [3, 12, 13, 14, 40] {
+            for mut w in [XpNotifyWindow::new(Era::Win2000, rows(n)), XpNotifyWindow::vista(Era::Win2000, rows(n))] {
+                for key in std::iter::once(Key::End).chain(std::iter::repeat_n(Key::Up, n)) {
+                    w.key(key, Mods::default());
+                    let field = w.rect(Part::Behavior).unwrap();
+                    assert!(field.bottom() < w.places().list.bottom(), "{n} rows, vista {}: {field:?}", w.vista);
+                }
+            }
+        }
     }
 
     #[test]

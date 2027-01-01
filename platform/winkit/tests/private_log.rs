@@ -70,8 +70,16 @@ fn forbidden_in(call: &str) -> Vec<(&'static str, &'static str)> {
 /// however they are written (`{program}`, `{who:?}`, `{name}`, an argument `name`, `x.program`);
 /// counts only. Elsewhere these words are common and mean other things, so only here (the review
 /// of 2026-12-04, finding 9).
-const TRAY_CHOICE_FILES: &[&str] = &["tray_choice.rs", "notify_window.rs", "tray_box.rs", "tray_missing.rs"];
-const TRAY_CHOICE_NAMES: &[&str] = &["program", "who", "name"];
+const TRAY_CHOICE_FILES: &[&str] = &[
+    "tray_choice.rs",
+    "notify_window.rs",
+    "tray_box.rs",
+    "tray_missing.rs",
+    "seven_notify.rs",
+    "tray_drag.rs",
+    "vista_taskbar_window.rs",
+];
+const TRAY_CHOICE_NAMES: &[&str] = &["program", "who", "name", "tip", "label"];
 
 /// The names a log call uses as code: every identifier outside its string literals, and the
 /// names inside a format string's `{...}` (before a `:`), not the words of its text.
@@ -472,6 +480,13 @@ fn the_tray_choice_names_are_refused_there_only() {
         let calls = log_calls(line);
         assert_eq!(calls.len(), 1, "{line}");
         assert!(!tray_choice_names_in(here, &calls[0].1).is_empty(), "not refused: {line}");
+    }
+    // Every file on the list is there, and refuses an icon's tooltip too.
+    let tip = log_calls("        log(&format!(\"notification icons: {tip}\"));\n");
+    for file in TRAY_CHOICE_FILES {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../win/src").join(file);
+        assert!(path.is_file(), "{file}");
+        assert!(!tray_choice_names_in(&path, &tip[0].1).is_empty(), "{file}");
     }
     for line in [
         "        log(&format!(\"notification icons: {} choices changed for a program's name\", changes.len()));\n",

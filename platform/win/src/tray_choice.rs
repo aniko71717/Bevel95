@@ -5,8 +5,8 @@
 //! paths of the person's programs: nothing of it is ever logged, only counts.
 //!
 //! The program file together with the icon's GUID or number identifies an icon. If Windows
-//! cannot name the program it cannot be chosen and remains on the bar. A saved path is an
-//! identifier, never a request to read the program file or fetch its picture.
+//! cannot name the program it cannot be chosen and remains on the bar. A remembered program on the
+//! network is never looked at: neither its file, its name nor its picture is asked for (`on_the_network`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -145,9 +145,16 @@ pub fn order_of(icon: &TrayIcon) -> Option<usize> {
     lookup(icon, Choices::order_of).flatten()
 }
 
-/// Filename only. Reading version resources here could block the bar on a network path.
+/// Whether a program's path is on the network: a server that is away keeps the caller waiting.
+fn on_the_network(program: &str) -> bool {
+    program.starts_with(r"\\")
+}
+
+/// A program's name as Windows gives it: its file's description ("Windows Explorer"), else its file
+/// name without the extension ("" for a program Windows did not name).
 pub fn name_of(program: &str) -> String {
-    Path::new(program).file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+    let described = if on_the_network(program) { None } else { crate::window_list::file_description(program) };
+    described.unwrap_or_else(|| Path::new(program).file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned()))
 }
 
 /// The icons there now, including Windows' volume icon, and how many programs have no name.
@@ -161,6 +168,55 @@ fn present() -> (Vec<(Identity, TrayIcon)>, usize) {
         }
     }
     (out, unnamed)
+}
+
+/// Whether a remembered program is still installed (`Choices::prune`): its file is there; or it is
+/// a Store app whose package family Windows still has; or another version's folder holds the same
+/// file (`app-1.0.9011` for `app-1.0.9010`). A network path, a drive that is not there now and a
+/// file Windows will not say anything about are kept (never waited on, never guessed gone).
+fn still_there(program: &str) -> bool {
+    let path = Path::new(program);
+    if on_the_network(program) {
+        return true;
+    }
+    if let Some(root) = path.ancestors().last().filter(|r| !r.as_os_str().is_empty())
+        && !root.exists()
+    {
+        return true;
+    }
+    // A Store app: its family, whatever version's folder (which a person may not even look into).
+    let parts: Vec<&str> = program.split(['\\', '/']).collect();
+    if let Some(at) = parts.iter().position(|p| p.eq_ignore_ascii_case("windowsapps"))
+        && at + 2 < parts.len()
+        && let Some(family) = core_choice::package_family(parts[at + 1])
+    {
+        return package_installed(&family);
+    }
+    if path.try_exists().unwrap_or(true) {
+        return true;
+    }
+    let last = parts.len().saturating_sub(1);
+    if let Some(at) = parts.iter().take(last).position(|p| core_choice::is_version_folder(p)) {
+        let parent: PathBuf = parts[..at].join("\\").into();
+        let rest: PathBuf = parts[at + 1..].join("\\").into();
+        let Ok(folders) = std::fs::read_dir(&parent) else { return !parent.exists() };
+        return folders.flatten().any(|f| f.file_name().to_str().is_some_and(core_choice::is_version_folder) && f.path().join(&rest).exists());
+    }
+    false
+}
+
+/// Whether Windows has a package of the Store family `family` installed for this person (true
+/// when it cannot say).
+fn package_installed(family: &str) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::Storage::Packaging::Appx::GetPackagesByPackageFamily;
+    let wide = crate::util::wide(family);
+    let (mut count, mut length) = (0u32, 0u32);
+    // SAFETY: a NUL-terminated name; with no buffers Windows only counts.
+    let r = unsafe { GetPackagesByPackageFamily(wide.as_ptr(), &mut count, std::ptr::null_mut(), &mut length, std::ptr::null_mut()) };
+    // ERROR_INSUFFICIENT_BUFFER: there are some; success: `count` of them (none); anything else:
+    // Windows cannot say, so it is kept.
+    r != ERROR_SUCCESS || count > 0
 }
 
 /// Writes the list whole (the lock held). Refused (false, logged) while the file there cannot be
@@ -210,10 +266,13 @@ pub fn set_seven(changes: &[(Identity, String, Choice)], always: bool) -> bool {
     change(changes, None, Some(always))
 }
 
-/// The bar and the window must agree even if the user dismisses a failed save.
+/// The bar and the window must agree even if the user dismisses a failed save. The rows of programs
+/// that are gone are dropped with it (`Choices::prune`).
 fn change(changes: &[(Identity, String, Choice)], order: Option<&[Identity]>, always: Option<bool>) -> bool {
+    let present: Vec<Identity> = present().0.into_iter().map(|(who, _)| who).collect();
     let result = with_list(|(list, writable)| {
         let mut next = list.clone();
+        next.prune(&present, still_there);
         next.set_many(changes);
         if let Some(order) = order {
             next.set_order(order);
@@ -282,15 +341,29 @@ impl Listed {
     }
 }
 
-/// Live rows first, then saved choices for absent programs. No shell calls or file checks
-/// on paths from the list. In particular, opening this window cannot contact a past network share.
-pub fn listed(_era: bevel_core::theme::Era) -> (Vec<Listed>, usize) {
+/// Live rows first, then saved choices for absent programs, after the rows of programs that are gone
+/// are dropped (and the list saved if any was): an uninstalled program does not stay in it for good.
+pub fn listed(era: bevel_core::theme::Era) -> (Vec<Listed>, usize) {
     let (icons, unnamed) = present();
-    let list = with_list(|(list, _)| list.clone());
-    (rows(&list, icons), unnamed)
+    let present: Vec<Identity> = icons.iter().map(|(who, _)| who.clone()).collect();
+    let list = with_list(|(list, writable)| {
+        let mut next = list.clone();
+        let dropped = next.prune(&present, still_there);
+        if dropped > 0 {
+            let saved = save(&next.text(), writable);
+            if saved {
+                *list = next.clone();
+            }
+            log(&format!("notification icons: {dropped} of programs no longer there dropped{}", if saved { "" } else { " (from this window only)" }));
+        }
+        next
+    });
+    let picture = |program: &str| if program.is_empty() || on_the_network(program) { None } else { crate::start_menu::file_icon(era, program) };
+    (rows(&list, icons, picture), unnamed)
 }
 
-fn rows(list: &Choices, icons: Vec<(Identity, TrayIcon)>) -> Vec<Listed> {
+/// The rows of `list`; `picture` gives a program file's own picture, for a program not running.
+fn rows(list: &Choices, icons: Vec<(Identity, TrayIcon)>, picture: impl Fn(&str) -> Option<Icon>) -> Vec<Listed> {
     let mut rows = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let present: Vec<Identity> = icons.iter().map(|(who, _)| who.clone()).collect();
@@ -313,7 +386,7 @@ fn rows(list: &Choices, icons: Vec<(Identity, TrayIcon)>) -> Vec<Listed> {
     for e in list.past(&present) {
         rows.push(Listed {
             who: e.who.clone(),
-            picture: None,
+            picture: picture(&e.who.program),
             name: if e.name.is_empty() { name_of(&e.who.program) } else { e.name.clone() },
             running: false,
             system: false,
@@ -393,13 +466,43 @@ mod tests {
         let mut list = Choices::default();
         let who = Identity::new(r"D:\Home\Chat.exe", [0; 16], 3);
         let icon = TrayIcon { uid: 3, tip: "Private message\nSecond line".into(), ..TrayIcon::default() };
-        let live = rows(&list, vec![(who.clone(), icon)]);
+        let picture = |program: &str| program.ends_with("Chat.exe").then(|| Icon { width: 1, height: 1, pixels: vec![7] });
+        let live = rows(&list, vec![(who.clone(), icon)], picture);
         assert_eq!(live[0].shown_name(), "Private message");
         list.set(&who, &live[0].name, Choice::Hide);
         assert!(!list.text().contains("Private"));
-        let past = rows(&list, vec![]);
+        let past = rows(&list, vec![], picture);
         assert_eq!(past[0].shown_name(), "Chat");
-        assert!(!past[0].running && !past[0].system && past[0].picture.is_none());
+        assert!(!past[0].running && !past[0].system);
+        assert_eq!(past[0].picture.as_ref().map(|p| p.pixels[0]), Some(7), "its program's own picture");
+    }
+
+    #[test]
+    fn a_program_is_named_as_windows_names_it_and_one_on_the_network_is_never_asked() {
+        let prompt = bevel_winkit::shell::system_program("cmd.exe");
+        assert!(crate::window_list::file_description(&prompt).is_some_and(|d| d != "cmd" && d == name_of(&prompt)));
+        assert_eq!(name_of(r"D:\Home\Chat.exe"), "Chat", "no file there: its file name");
+        let asked = Instant::now();
+        assert_eq!(name_of(r"\\bevel95-no-such-server.invalid\share\Tool.exe"), "Tool");
+        assert!(asked.elapsed() < Duration::from_secs(1), "no server was waited for");
+        assert_eq!(name_of(""), "");
+    }
+
+    #[test]
+    fn a_program_that_is_gone_is_told_from_one_not_running() {
+        let me = std::env::current_exe().unwrap();
+        assert!(still_there(me.to_str().unwrap()), "a file that is there");
+        let dir = std::env::temp_dir().join(format!("bevel95-tray-choice-{}", std::process::id()));
+        let new = dir.join("app-1.0.9011");
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("Chat.exe"), b"").unwrap();
+        let old = dir.join("app-1.0.9010").join("Chat.exe");
+        assert!(still_there(old.to_str().unwrap()), "another version's folder holds it");
+        assert!(!still_there(dir.join("app-1.0.9010").join("Other.exe").to_str().unwrap()), "no version holds that file");
+        assert!(!still_there(dir.join("gone.exe").to_str().unwrap()), "gone");
+        assert!(still_there(r"\\server\share\tool.exe"), "a network path is never asked");
+        assert!(!still_there(r"C:\Program Files\WindowsApps\Bevel95.NoSuchApp_1.0.0.0_x64__0000000000000\a.exe"), "no such package family");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -408,7 +511,7 @@ mod tests {
         for (tip, label) in [("Sound", "Sound"), ("", "Volume")] {
             let who = Identity::new(r"D:\Home\Shell.exe", guid, 9);
             let icon = TrayIcon { guid, tip: tip.into(), ..TrayIcon::default() };
-            let live = rows(&Choices::default(), vec![(who, icon)]);
+            let live = rows(&Choices::default(), vec![(who, icon)], |_| None);
             assert!(live[0].system);
             assert_eq!(live[0].shown_name(), label);
             assert_eq!(live[0].name, "Volume");

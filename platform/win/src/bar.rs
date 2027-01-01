@@ -746,8 +746,6 @@ pub struct App {
     /// XP and Vista reveal hidden icons beside the clock. Wake for a change of activity
     /// even while the bar otherwise has no reason to paint.
     xp_tray: bevel_core::notify_icons::slide::Slide,
-    /// Network, power and volume have Bevel95 click handlers. XP counts their use too.
-    indicator_used: [Instant; 3],
     /// Separate from the slide so losing the last hidden icon cannot lose the capture.
     xp_arrow_pressed: Option<theme::BarStyle>,
     xp_tray_wake: Option<Instant>,
@@ -1504,7 +1502,6 @@ pub fn run() -> u32 {
             tray_hidden_count: 0,
             tray_hidden_by_rule: Vec::new(),
             xp_tray: Default::default(),
-            indicator_used: [Instant::now(); 3],
             xp_arrow_pressed: None,
             xp_tray_wake: None,
             stand_in: None,
@@ -3307,7 +3304,6 @@ fn release_tray(bar: HWND, button: tray::Button, x: i32, y: i32) -> bool {
 /// double-click); ours opens it at once and leaves it for the mixer if a second click follows.
 /// Windows 11's own panel for its volume icon is not opened.
 fn speaker_click(bar: HWND, button: tray::Button) {
-    with_app(|app| app.indicator_used[2] = Instant::now());
     match button {
         tray::Button::Left => {
             if speaker_double_click() {
@@ -3333,7 +3329,6 @@ fn speaker_click(bar: HWND, button: tray::Button) {
 /// double-click its network status (Status, as in 95 to 2000). Battery: a double-click opens
 /// Windows' battery settings (the Power Meter's place). A right-click gives each its menu.
 fn status_click(bar: HWND, key: tray::Key, button: tray::Button) {
-    with_app(|app| app.indicator_used[usize::from(key == POWER_KEY)] = Instant::now());
     let at = cursor();
     match button {
         tray::Button::Left => {
@@ -5610,16 +5605,10 @@ fn status_changed(ticks: u32) -> bool {
         // What the style's picture shows (7 and Vista: the signal's bars, never the traffic).
         let look = |n: &bevel_core::status::Network| bevel_core::style_pictures::network_shown(app.bar_style, n);
         let mut changed = look(&network) != look(&app.network);
-        if changed {
-            app.indicator_used[0] = Instant::now();
-        }
         app.network = network;
         if ticks.is_multiple_of(REFRESH_TICKS) {
             let power = status::power();
-            if power != app.power {
-                changed = true;
-                app.indicator_used[1] = Instant::now();
-            }
+            changed |= power != app.power;
             app.power = power;
         }
         changed
@@ -5785,13 +5774,8 @@ fn paint_bar(bar: HWND) {
             };
             let mut item = area::Item { choice, system, inactive: false, order };
             if xp_style && !item.hidden(rule) && (area::Item { inactive: true, ..item }).hidden(rule) {
-                let latest = match key {
-                    NETWORK_KEY => app.indicator_used[0],
-                    POWER_KEY => app.indicator_used[1],
-                    _ if system => tray::active_since(key).max(app.indicator_used[2]),
-                    _ => tray::active_since(key),
-                };
-                let goes = latest + inactive_after;
+                // (Only programs' icons get here: Bevel95's own and the speaker never go by themselves.)
+                let goes = tray::active_since(key) + inactive_after;
                 item.inactive = now >= goes;
                 if !item.inactive {
                     wake = Some(wake.map_or(goes, |w| w.min(goes)));

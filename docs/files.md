@@ -91,9 +91,10 @@ it says so and opens the folder for you to delete it.
   shortcut or program file).
 - `often.txt`: the programs you start most often, for the Start menu of the Windows XP and
   Windows 7 styles (names and shortcuts only; counted only while one of those styles is in use).
-- `notification-icons.txt`: which other programs' notification icons you chose to show or hide
-  (each icon by its program's file and the icon's own number or GUID, with the program's name);
-  an icon left to the look's own rule has no line. Never written to the log.
+- `notification-icons.txt`: which notification icons you chose to show or hide (each icon by its
+  program's file and the icon's own number or GUID, with the program's name), their order in the
+  Windows 7 look if you dragged one, and that look's "Always show all icons"; an icon left to the
+  look's own rule has no line. Never written to the log.
 - `style-failed.txt`: written only if the Windows XP or Windows 7 style stopped with an error; the
   next start then shows the classic look until you choose a look again, and the file goes.
 - `quick-launch.txt`: the built-in Quick Launch icons you took off the band (your own shortcuts

@@ -16,10 +16,11 @@ pub struct Item {
 impl Item {
     pub fn hidden(self, rule: Rule) -> bool {
         let Some(choice) = self.choice else { return false };
-        // XP lists system indicators with programs and gives them the same three choices.
-        // Vista's separate checks apply even when automatic hiding is switched off.
-        if self.system && !matches!(rule, Rule::Xp { .. }) {
-            choice == Choice::Hide
+        // Bevel95's own speaker, network and battery show in every look until they are hidden on
+        // purpose: none goes behind XP's arrow by itself. Vista's separate checks apply even when
+        // automatic hiding is switched off; under XP nothing is hidden then.
+        if self.system {
+            choice == Choice::Hide && rule != Rule::Xp { hide_inactive: false }
         } else {
             rule.hides(choice, self.inactive)
         }
@@ -86,7 +87,7 @@ mod tests {
         let shown = Item { choice: Some(Choice::Show), ..first };
         let items = [first, hidden, system, unknown, shown];
         assert_eq!(places(&items, Rule::Classic, false), (vec![0, 2, 3, 4], vec![1]));
-        assert_eq!(places(&items, Rule::Xp { hide_inactive: true }, false), (vec![3, 4], vec![0, 1, 2]));
+        assert_eq!(places(&items, Rule::Xp { hide_inactive: true }, false), (vec![2, 3, 4], vec![0, 1]), "the system icon, left alone, stays");
         assert_eq!(places(&items, Rule::Vista { hide_inactive: true }, false), (vec![2, 3, 4], vec![0, 1]));
         let indicators = [hidden, Item { system: true, ..hidden }];
         assert_eq!(places(&indicators, Rule::Vista { hide_inactive: false }, false), (vec![0], vec![1]));
@@ -97,7 +98,7 @@ mod tests {
         assert_eq!(behind, [0]);
         assert_eq!(places(&items, Rule::Xp { hide_inactive: false }, false), ((0..5).collect(), vec![]));
         assert_eq!(places(&items, Rule::Seven, false), (vec![2, 3, 4], vec![0, 1]));
-        for rule in [Rule::Classic, Rule::Vista { hide_inactive: true }, Rule::Seven] {
+        for rule in [Rule::Classic, Rule::Xp { hide_inactive: true }, Rule::Vista { hide_inactive: true }, Rule::Seven] {
             assert!(Item { system: true, ..hidden }.hidden(rule));
             assert!(!system.hidden(rule));
         }

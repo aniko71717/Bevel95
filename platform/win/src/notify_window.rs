@@ -77,7 +77,9 @@ pub fn hidden_menu() -> Option<(Vec<Target>, bevel_core::paint::Menu)> {
         } else {
             let Some(icon) = icons.iter().find(|i| i.key() == key) else { continue };
             let Some(who) = tray_choice::identity(icon) else { continue };
-            let label = area::menu_label(&icon.tip, &tray_choice::name_of(&who.program));
+            // (the program's name is read from its file: only when there is no tooltip)
+            let name = if icon.tip.trim().is_empty() { tray_choice::name_of(&who.program) } else { String::new() };
+            let label = area::menu_label(&icon.tip, &name);
             (who, label, icon.picture.as_ref().map(|p| p.downscaled(16)))
         };
         targets.push(Target { key, who });
@@ -182,11 +184,12 @@ pub fn open_for(owner: HWND) {
             })
             .collect();
         let count = rows.len();
+        let system = listed.iter().map(|l| l.system).collect();
         let who = listed.into_iter().map(|l| (l.who, l.name)).collect();
         let form = if vista {
             SevenFramed::new(XpNotifyWindow::vista(era, rows), seven).with_vista_sheet_icon()
         } else {
-            SevenFramed::new(XpNotifyWindow::new(era, rows), None)
+            SevenFramed::new(XpNotifyWindow::new(era, rows).with_system(system), None)
         };
         let host = XpNotifyHost { form, who };
         let at = |w, h| place(owner, w, h);
