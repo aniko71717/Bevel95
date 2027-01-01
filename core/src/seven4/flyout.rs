@@ -90,6 +90,33 @@ pub(super) fn paint_band(fb: &mut Framebuffer, band: Rect, scale: Scale) {
     }
 }
 
+/// A flyout's link: its words from the 1x pen's place `at`, and while `lit` its line on the 1x row `row`,
+/// from the first letter's ink to the last one's as they are drawn at the size (the 1x line times the
+/// size ends elsewhere: the letters are the final size's own). `focus`: its dotted frame's 1x rectangle
+/// (`so::focus_dots`: dots of one pixel), as far from the last letter as from the first.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn link(fb: &mut Framebuffer, scale: Scale, how: Letters, font: &crate::text::Font, px: i32, at: (i32, i32), text: &str, row: i32, lit: bool, focus: Option<Rect>) {
+    let clip = Rect::new(0, 0, fb.width, fb.height);
+    let words = |fb: &mut Framebuffer| letters(fb, scale, how, font, px, false, at, text, so::LINK, false, clip);
+    let mut ink = None;
+    if lit || focus.is_some() {
+        // (found from the letters drawn alone, in the way chosen)
+        let mut alone = Framebuffer::new(fb.width, fb.height, so::BAND);
+        words(&mut alone);
+        let inked = |x: &i32| (0..alone.height).any(|y| alone.get(*x, y) != so::BAND);
+        ink = (0..alone.width).find(inked).zip((0..alone.width).rev().find(inked));
+    }
+    if let (true, Some((a, b))) = (lit, ink) {
+        let (top, thick) = (scale.at(row), (scale.at(row + 1) - scale.at(row)).max(1));
+        fb.fill(Rect::new(a, top, b - a + 1, thick), so::LINK);
+    }
+    words(fb);
+    if let (Some(r), Some((a, b))) = (focus, ink) {
+        let r = scale.rect(r);
+        so::focus_dots(fb, Rect { w: r.w.max(b + 1 + a - r.x - r.x), ..r });
+    }
+}
+
 /// A one-coloured 1x frame a pixel wide round the whole window `r` (its 1x rectangle from 0, 0),
 /// each line a pixel times the size, the right and bottom ones on the canvas's last pixels
 /// (`menu::fill_to`: an outside review of 2026-12-16 found Basic's box ending in white at 1.5 and
@@ -131,15 +158,16 @@ pub(super) fn framed_window(w1: i32, h1: i32, scale: Scale, face: Framebuffer, b
 
 /// The box of hidden icons at `scale` (above 1) for its 100% layout `l` (Aero's inside DWM's frame
 /// when `behind` is given, else Basic's one-pixel frame): `icons` in the cells' order (any size: drawn
-/// at their final size), `boxes` the cells' states. The picture over black and its shares, as large
-/// as the window (with its shadow under Aero).
+/// at their final size), `boxes` the cells' states, `lit` its link underlined
+/// (`so::paint`). The picture over black and its shares, as large as the window (with its shadow under
+/// Aero).
 #[allow(clippy::too_many_arguments)]
-pub fn tray_box(l: &BoxLayout, scale: Scale, how: Letters, icons: &[Option<Icon>], boxes: &[(Press, u8)], behind: Option<Behind<'_>>) -> (Framebuffer, Vec<u8>) {
+pub fn tray_box(l: &BoxLayout, scale: Scale, how: Letters, icons: &[Option<Icon>], boxes: &[(Press, u8)], lit: bool, behind: Option<Behind<'_>>) -> (Framebuffer, Vec<u8>) {
     let mut face = Framebuffer::new(scale.len(l.width), scale.len(l.height), so::FACE);
     let clip = Rect::new(0, 0, face.width, face.height);
     paint_band(&mut face, l.band, scale);
     let font = crate::text::segoe(l.letters_px, false);
-    letters(&mut face, scale, how, font, l.letters_px, false, l.customize_at, l.link, so::LINK, false, clip);
+    link(&mut face, scale, how, font, l.letters_px, l.customize_at, l.link, l.underline.y, lit, None);
     if behind.is_none() {
         frame_line(&mut face, Rect::new(0, 0, l.width, l.height), scale, so::FRAME);
     }
@@ -251,13 +279,22 @@ mod tests {
         let red = Icon { width: 64, height: 64, pixels: vec![0xFFFF_0000; 64 * 64] };
         for q in 5..=16 {
             let s = Scale::from_quarters(q);
-            let (pic, shares) = tray_box(&l, s, Letters::Smooth, &[Some(red.clone()), None], &[], None);
+            let (pic, shares) = tray_box(&l, s, Letters::Smooth, &[Some(red.clone()), None], &[], false, None);
             assert_eq!((pic.width, pic.height), (s.len(l.width), s.len(l.height)));
             assert!(shares.iter().all(|&a| a == 255));
             assert_eq!(pic.get(0, 0) & 0xFF_FFFF, so::FRAME & 0xFF_FFFF);
             assert_eq!(pic.get(s.len(1), s.len(1) + 1), so::FACE, "q {q}: inside the frame");
             let r = s.rect(l.icons[0]);
             assert_eq!(pic.get(r.x + r.w / 2, r.y + r.h / 2), 0xFFFF_0000);
+            // The link lit: its line under the letters' whole width at the size, and nothing else.
+            let (lit, _) = tray_box(&l, s, Letters::Smooth, &[Some(red.clone()), None], &[], true, None);
+            let row = s.at(l.underline.y);
+            let line: Vec<i32> = (0..pic.width).filter(|&x| lit.get(x, row) != pic.get(x, row)).collect();
+            let inked: Vec<i32> = (s.len(2)..pic.width - s.len(2)).filter(|&x| (s.at(l.band.y + 10)..row).any(|y| pic.get(x, y) != so::BAND)).collect();
+            assert!((line[0] - inked[0]).abs() <= 1 && (line[line.len() - 1] - inked[inked.len() - 1]).abs() <= 2, "q {q}: {:?} {:?}", (line[0], line.last()), (inked[0], inked.last()));
+            let thick = s.at(l.underline.y + 1) - row;
+            let changed = (0..pic.height).filter(|&y| (0..pic.width).any(|x| lit.get(x, y) != pic.get(x, y))).collect::<Vec<_>>();
+            assert_eq!(changed, (row..row + thick).collect::<Vec<_>>(), "q {q}");
         }
     }
 

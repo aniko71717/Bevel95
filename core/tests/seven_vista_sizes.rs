@@ -343,7 +343,7 @@ fn windows_drawn_from_the_masters_reach_their_last_pixel() {
             assert_eq!((at(0, fh / 2), at(fw / 2, 0)), (at(fw - 1, fh / 2), at(fw / 2, fh - 1)), "tooltip's edges at {s}");
         }
         let bx = overflow::layout(Dpi::P100, 2, false);
-        let (a, b) = corners(&seven4::flyout::tray_box(&bx, s, Letters::Smooth, &[], &[], None).0);
+        let (a, b) = corners(&seven4::flyout::tray_box(&bx, s, Letters::Smooth, &[], &[], false, None).0);
         assert_eq!(a, b, "Basic's box at {s}");
         let jl = jump::layout(Dpi::P100, &["Notepad", jump::PIN], 1);
         let (a, b) = corners(&seven4::flyout::jump(&jl, s, Letters::Smooth, &[(None, "Notepad".into()), (None, jump::PIN.into())], None, false, None).0);

@@ -330,6 +330,9 @@ pub struct NetworkLayout {
     pub link: Rect,
     pub link_at: (i32, i32),
     pub underline: Rect,
+    /// The dotted frame round it while it is held down or has the keyboard (the Reference PC, as the
+    /// volume's "Mixer": two columns past the line each side, 15 rows).
+    pub link_focus: Rect,
     /// The Wi-Fi list, when an adapter sees networks.
     pub wifi: Option<WifiLayout>,
 }
@@ -416,6 +419,7 @@ pub fn layout(dpi: Dpi, edge: i32, rows: usize, wifi: Option<WifiList>, room: i3
         link: Rect::new(link_at.0, link_at.1, font.measure(LINK), font.height),
         link_at,
         underline: Rect::new(link_at.0 + dx, band.y + UNDERLINE, ink_w - 1, 1),
+        link_focus: Rect::new(link_at.0 + dx - 2, band.y + 14, ink_w + 3, 15),
         wifi,
     }
 }
@@ -505,6 +509,8 @@ pub fn part_at(l: &NetworkLayout, x: i32, y: i32) -> Option<Part> {
 pub struct State {
     pub refresh: (Press, u8),
     pub link_hot: bool,
+    /// The link is held down or has the keyboard: its dotted frame.
+    pub link_focus: bool,
     /// The Wi-Fi network under the pointer, "Connect automatically" (ticked, its box's look) and
     /// the button's look.
     pub wifi_hot: Option<usize>,
@@ -582,6 +588,9 @@ pub fn paint(fb: &mut Framebuffer, l: &NetworkLayout, networks: &[Connected], wi
     font.draw(fb, l.link_at.0, l.link_at.1, LINK, overflow::LINK);
     if s.link_hot {
         fb.fill(l.underline, overflow::LINK);
+    }
+    if s.link_focus {
+        overflow::focus_dots(fb, l.link_focus);
     }
     if e == 1 {
         fb.frame(Rect::new(0, 0, l.width, l.height), overflow::FRAME, overflow::FRAME);

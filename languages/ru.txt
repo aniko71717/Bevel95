@@ -237,6 +237,7 @@ Bevel95 (Ctrl+Win+T switches back) = Bevel95 (Ctrl+Win+T для возврата
 Volume = Громкость
 Show desktop = Показать рабочий стол
 Show hidden icons = Отображать скрытые значки
+Click here to select what icons appear on the taskbar. = Щелкните здесь, чтобы выбрать значки, отображаемые на панели задач.
 Customize... = Настроить...
 Speed: {speed} = Скорость: {speed}
 Sent: {count} packets = Отправлено пакетов: {count}

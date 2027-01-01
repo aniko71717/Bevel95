@@ -539,6 +539,8 @@ enum Hover {
     Pinned(usize),
     ShowDesktop,
     TrayArrow,
+    /// "Customize..." in the box of hidden icons (`tray_box`).
+    BoxLink,
     /// Under Windows 7 Basic only (`aero_only::tooltip`, an accepted exception): a running
     /// program's button (its group), its window's title.
     Task(usize),
@@ -3189,6 +3191,9 @@ fn show_tip(bar: HWND) {
         {
             return Some((target, crate::tray_box::cell_on_screen(key)?));
         }
+        if target == Hover::BoxLink {
+            return Some((target, crate::tray_box::link_on_screen()?));
+        }
         let layout = app.layout.as_ref()?;
         let r = match target {
             Hover::Tray(key) => layout.tray[app.tray_keys.iter().position(|k| *k == key)?],
@@ -3205,6 +3210,7 @@ fn show_tip(bar: HWND) {
             Hover::Pinned(k) => *layout.pinned.get(k)?,
             Hover::ShowDesktop => layout.show_desktop?,
             Hover::TrayArrow => layout.tray_arrow?,
+            Hover::BoxLink => return None,
             Hover::Task(t) => *layout.tasks.get(t.checked_sub(layout.first_task)?)?,
         };
         let r = app.bar_scale().rect(r);
@@ -3233,6 +3239,7 @@ fn show_tip(bar: HWND) {
         .flatten(),
         Hover::ShowDesktop => Some(bevel_core::language::tr("Show desktop").to_string()),
         Hover::TrayArrow => Some(bevel_core::language::tr("Show hidden icons").to_string()),
+        Hover::BoxLink => Some(bevel_core::language::tr("Click here to select what icons appear on the taskbar.").to_string()),
         // The button's label: its window's title (Windows 7 Basic). shortcut: unmeasured under
         // Basic, a stack's label included; upgrade from Basic captures.
         Hover::Task(t) => with_app(|app| app.groups.get(t).map(|g| g.label.clone())).flatten(),
@@ -6327,6 +6334,11 @@ pub fn tray_hidden() -> Vec<tray::Key> {
 /// hears of it and its tooltip shows as for an icon on the bar.
 pub fn box_hover(key: Option<tray::Key>) {
     set_hover(BAR_HWND.load(Ordering::SeqCst) as HWND, key.map(Hover::Tray));
+}
+
+/// The pointer is on the box's "Customize...": its tooltip after the usual pause.
+pub fn box_link_hover() {
+    set_hover(BAR_HWND.load(Ordering::SeqCst) as HWND, Some(Hover::BoxLink));
 }
 
 /// A press on an icon of the box takes the tooltip away, as on the bar (brief 125).

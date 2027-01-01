@@ -26,15 +26,18 @@ use bevel_core::seven::Dpi;
 use bevel_core::seven::flyout;
 use bevel_core::seven::overflow::{self, BoxLayout};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB,
+    VK_UP,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetForegroundWindow, HWND_TOPMOST, IsWindow,
-    SW_SHOW, SWP_NOACTIVATE, SetForegroundWindow, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetForegroundWindow, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IsWindow, LoadCursorW,
+    SW_SHOW, SWP_NOACTIVATE, SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
     WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::bar::BAR_HWND;
@@ -64,6 +67,7 @@ struct Open {
     /// The icon under the pointer, and whether WM_MOUSELEAVE is armed.
     hover: Option<Key>,
     tracking: bool,
+    link: Link,
     /// The cells lighting up or going out (as the bar's icons: `seven_bar::step_glow`, each
     /// `PointerPart::TrayIcon` of its place in the box), and when they last moved.
     glow: Vec<(PointerPart, f32, i32)>,
@@ -71,6 +75,34 @@ struct Open {
     /// Drawn sharp at the size (the 7 style above size 1 with `seven_drawn = upscaled`, 2026-12-15,
     /// stage 5: `seven4::flyout::tray_box`): the letters' way; None: the 100% picture enlarged.
     hd: Option<bevel_core::seven4::bar::Letters>,
+}
+
+/// The "Customize..." link's state (`overflow`'s head: what Windows 7's did): the pointer on it, the left
+/// button held since a press on it, the keyboard on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Link {
+    over: bool,
+    held: bool,
+    keyboard: bool,
+}
+
+impl Link {
+    /// Underlined.
+    fn lit(self) -> bool {
+        self.over || self.held || self.keyboard
+    }
+
+    /// A key: what the link is after it, and whether it opens (None: not the link's key). An arrow key
+    /// brings the keyboard to it, as Up from the arrow did in Windows 7, whose icons the next ones
+    /// reached too (not here); Tab too, or takes it away.
+    fn key(self, vk: u16) -> Option<(Link, bool)> {
+        match vk {
+            VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT => Some((Link { keyboard: true, ..self }, false)),
+            VK_TAB => Some((Link { keyboard: !self.keyboard, ..self }, false)),
+            VK_RETURN | VK_SPACE if self.keyboard => Some((self, true)),
+            _ => None,
+        }
+    }
 }
 
 /// Whether the 7 style's flyouts are drawn sharp at `factor` now, and the letters' way (asked once
@@ -157,7 +189,7 @@ pub fn open(owner: HWND) {
         crate::glass::leave_out(hwnd);
         crate::glass::keep_flyout_fresh(hwnd, rect, factor);
     }
-    OPEN.with(|cell| *cell.borrow_mut() = Some(Open { hwnd, keys, icons, layout, factor, rect, aero, previous, pressed: None, hover: None, tracking: false, glow: Vec::new(), glow_at: Instant::now(), hd }));
+    OPEN.with(|cell| *cell.borrow_mut() = Some(Open { hwnd, keys, icons, layout, factor, rect, aero, previous, pressed: None, hover: None, tracking: false, link: Link::default(), glow: Vec::new(), glow_at: Instant::now(), hd }));
     repaint(hwnd);
     // SAFETY: our own windows.
     unsafe {
@@ -212,7 +244,7 @@ pub fn close(give_back_focus: bool) -> bool {
         return false;
     };
     crate::tray_drag::box_closed(open.hwnd);
-    if open.hover.is_some() {
+    if open.hover.is_some() || open.link.over {
         crate::bar::box_hover(None);
     }
     // SAFETY: our own windows; `previous` is checked to still exist.
@@ -312,6 +344,50 @@ pub fn icons_on_screen() -> Option<(Rect, Vec<(Key, Rect)>)> {
     })
 }
 
+/// The open box's "Customize..." on the screen, for its tooltip.
+pub fn link_on_screen() -> Option<Rect> {
+    with_open(|o| {
+        let r = o.factor.rect(o.layout.customize);
+        Rect::new(o.rect.x + r.x, o.rect.y + r.y, r.w, r.h)
+    })
+}
+
+/// Whether a point of the box (pixels from its corner) is on its "Customize...".
+fn on_link(x: i32, y: i32) -> bool {
+    with_open(|o| {
+        let (x, y) = in_layout(o, x, y);
+        o.layout.customize.contains(x, y)
+    })
+    .unwrap_or(false)
+}
+
+/// The link is carried out: the box closes, Notification Area Icons opens.
+fn customize() {
+    close(false);
+    crate::seven_notify::open();
+}
+
+/// WM_SETCURSOR of one of Windows 7's flyouts (this box, the volume's, the network's): the hand while the
+/// pointer is on a link (`on`, a point in the window's pixels); false: Windows' default, the arrow.
+pub fn hand_on_link(hwnd: HWND, lparam: LPARAM, on: impl FnOnce(i32, i32) -> bool) -> bool {
+    if lparam as u32 & 0xFFFF != HTCLIENT {
+        return false;
+    }
+    let mut at = cursor();
+    // SAFETY: our own window, and a point that lives through the call.
+    unsafe { ScreenToClient(hwnd, &mut at) };
+    on(at.x, at.y) && bevel_winkit::pointer::show(bevel_core::kit::Pointer::Hand)
+}
+
+/// The hand over the link, the arrow beside it while the button that went down on it is held (Windows
+/// asks for no pointer then).
+pub fn show_pointer(over: bool) {
+    if !over || !bevel_winkit::pointer::show(bevel_core::kit::Pointer::Hand) {
+        // SAFETY: a shared system cursor.
+        unsafe { SetCursor(LoadCursorW(null_mut(), IDC_ARROW)) };
+    }
+}
+
 /// The icon under a point of the box (pixels from its corner).
 fn key_at(x: i32, y: i32) -> Option<Key> {
     with_open(|o| {
@@ -330,9 +406,8 @@ fn cursor() -> POINT {
 
 /// A button went down at (x, y) of the box: on an icon, its program hears of it as from the bar
 /// (`tray::mouse_down`; the tooltip goes). The pointer is not captured, as on the bar: a program
-/// that opens its menu at once must get the mouse. On the "Customize..." line (GitHub issue 13):
-/// the box closes and Bevel95 Settings opens on its Taskbar page with the Notification Icons window
-/// over it (Windows 7's own control panel is not built: Bevel95's windows wear the 2000 frame).
+/// that opens its menu at once must get the mouse. On the "Customize..." link (GitHub issue 13) the
+/// pointer IS captured: it opens Notification Area Icons at the release, if that is over it too.
 fn press(x: i32, y: i32, button: Button, at: POINT) {
     crate::tray_drag::cancel();
     let in_shadow = with_open(|o| {
@@ -343,15 +418,16 @@ fn press(x: i32, y: i32, button: Button, at: POINT) {
         close(false);
         return;
     }
-    if button == Button::Left
-        && with_open(|o| {
-            let (x, y) = in_layout(o, x, y);
-            o.layout.customize.contains(x, y)
-        })
-        .unwrap_or(false)
-    {
-        close(false);
-        crate::seven_notify::open();
+    if button == Button::Left && on_link(x, y) {
+        // (its tooltip goes at the press)
+        crate::bar::box_press();
+        if let Some(hwnd) = with_open(|o| {
+            o.link.held = true;
+            o.hwnd
+        }) {
+            // SAFETY: our own window: the pointer is followed until the button comes up.
+            unsafe { SetCapture(hwnd) };
+        }
         return;
     }
     let Some(key) = key_at(x, y) else {
@@ -376,6 +452,18 @@ fn press(x: i32, y: i32, button: Button, at: POINT) {
 /// A button came up at (x, y): if it went down on an icon and the pointer is still on that icon,
 /// its program hears of it (`tray::mouse_up`), as on the bar.
 fn release(x: i32, y: i32, button: Button, at: POINT) {
+    if button == Button::Left
+        && let Some(hwnd) = with_open(|o| std::mem::take(&mut o.link.held).then_some(o.hwnd)).flatten()
+    {
+        // SAFETY: our own capture.
+        unsafe { ReleaseCapture() };
+        if on_link(x, y) {
+            customize();
+        } else {
+            repaint(hwnd);
+        }
+        return;
+    }
     let Some((key, _)) = with_open(|o| o.pressed.take_if(|p| p.1 == button)).flatten() else {
         return;
     };
@@ -398,13 +486,26 @@ fn mouse_move(hwnd: HWND, x: i32, y: i32) {
         // SAFETY: a correctly sized struct for our own window.
         unsafe { TrackMouseEvent(&mut track) };
     }
+    let over = on_link(x, y);
+    let (was, held) = with_open(|o| (std::mem::replace(&mut o.link.over, over), o.link.held)).unwrap_or_default();
+    if held {
+        show_pointer(over);
+        return;
+    }
+    if was != over {
+        repaint(hwnd);
+    }
     let key = key_at(x, y);
     if with_open(|o| std::mem::replace(&mut o.hover, key) != key).unwrap_or(false) {
         glow_step(hwnd, true);
     }
     // Each move over an icon is told to its program, the coming and going too, and the tooltip
-    // follows: as on the bar.
-    crate::bar::box_hover(key);
+    // follows: as on the bar. The link has a tooltip of its own.
+    if over {
+        crate::bar::box_link_hover();
+    } else {
+        crate::bar::box_hover(key);
+    }
 }
 
 /// The part of the icon under the pointer (its place in the box), as the bar's.
@@ -469,12 +570,12 @@ fn present() {
         // enlarged smoothly, the face from its masters.
         if let Some(letters) = o.hd {
             let behind = bevel_core::seven4::frame::Behind { glass: &a.glass, at: (o.rect.x - a.monitor.x, o.rect.y - a.monitor.y), screen: (a.monitor.w, a.monitor.h) };
-            let (over_black, coverage) = bevel_core::seven4::flyout::tray_box(&o.layout, f, letters, &o.icons, &boxes, Some(behind));
+            let (over_black, coverage) = bevel_core::seven4::flyout::tray_box(&o.layout, f, letters, &o.icons, &boxes, o.link.lit(), Some(behind));
             return Some((o.hwnd, Rect::new(at.x, at.y, over_black.width, over_black.height), over_black, coverage));
         }
         let draw = |fb: &mut Framebuffer| {
             let on_screen = (f.old(o.rect.x - a.monitor.x), f.old(o.rect.y - a.monitor.y));
-            overflow::paint_aero(fb, a.dpi, &o.layout, &a.glass, on_screen, (f.old_cover(a.monitor.w), f.old_cover(a.monitor.h)), &o.icons, &boxes);
+            overflow::paint_aero(fb, a.dpi, &o.layout, &a.glass, on_screen, (f.old_cover(a.monitor.w), f.old_cover(a.monitor.h)), &o.icons, &boxes, o.link.lit());
         };
         let coverage = crate::layered::coverage_of(small.w, small.h, draw);
         let mut over_black = Framebuffer::new(small.w, small.h, 0xFF00_0000);
@@ -499,12 +600,12 @@ fn paint(hwnd: HWND) {
         }
         let boxes = cell_boxes(o, lit);
         if let Some(letters) = o.hd {
-            let (big, _) = bevel_core::seven4::flyout::tray_box(&o.layout, o.factor, letters, &o.icons, &boxes, None);
+            let (big, _) = bevel_core::seven4::flyout::tray_box(&o.layout, o.factor, letters, &o.icons, &boxes, o.link.lit(), None);
             blit(hdc, &big, big.width);
             return;
         }
         let mut fb = Framebuffer::new(o.layout.width, o.layout.height, 0);
-        overflow::paint(&mut fb, &o.layout, &o.icons, &boxes);
+        overflow::paint(&mut fb, &o.layout, &o.icons, &boxes, o.link.lit());
         let big = o.factor.enlarge(&fb);
         blit(hdc, &big, big.width);
     });
@@ -541,15 +642,16 @@ pub unsafe extern "system" fn box_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         WM_CAPTURECHANGED => {
             crate::tray_drag::cancel();
             // A release following a cancelled drag must never turn into a click.
-            if with_open(|o| o.pressed.take()).flatten().is_some() {
+            if with_open(|o| o.pressed.take().is_some() | std::mem::take(&mut o.link.held)).unwrap_or(false) {
                 repaint(hwnd);
             }
             return 0;
         }
+        WM_SETCURSOR if hand_on_link(hwnd, lparam, on_link) => return 1,
         WM_MOUSELEAVE => {
             let left = with_open(|o| {
                 o.tracking = false;
-                o.hover.take().is_some()
+                o.hover.take().is_some() | std::mem::take(&mut o.link.over)
             });
             if left == Some(true) {
                 glow_step(hwnd, true);
@@ -586,6 +688,19 @@ pub unsafe extern "system" fn box_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         }
         WM_KEYDOWN if wparam as u16 == VK_ESCAPE => {
             close(true);
+            return 0;
+        }
+        WM_KEYDOWN => {
+            // (bit 30: a key held down since before; the one that opened the box opens nothing more)
+            let fresh = (lparam >> 30) & 1 == 0;
+            match with_open(|o| o.link.key(wparam as u16)).flatten().filter(|_| fresh) {
+                Some((_, true)) => customize(),
+                Some((link, false)) => {
+                    with_open(|o| o.link = link);
+                    repaint(hwnd);
+                }
+                None => {}
+            }
             return 0;
         }
         // Another window got the focus (a press elsewhere, or an icon's program coming to the
@@ -636,6 +751,27 @@ mod tests {
         TrayIcon { hwnd: hwnd as isize, uid, callback, tip: "A test icon".into(), ..TrayIcon::default() }
     }
 
+    /// The link's keys, as on the Windows 7 Reference PC: an arrow key brings the keyboard to it, and only
+    /// then do Enter and Space open it; Tab brings it and takes it away.
+    #[test]
+    fn the_links_keys_work_only_with_the_keyboard_on_it() {
+        use super::Link;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB, VK_UP};
+        let rest = Link::default();
+        assert!(!rest.lit() && Link { over: true, ..rest }.lit() && Link { held: true, ..rest }.lit());
+        for vk in [VK_RETURN, VK_SPACE, VK_ESCAPE] {
+            assert_eq!(rest.key(vk), None);
+        }
+        for vk in [VK_UP, VK_DOWN, VK_TAB] {
+            let (on, opens) = rest.key(vk).unwrap();
+            assert!(on.lit() && on.keyboard && !opens);
+            for vk in [VK_RETURN, VK_SPACE] {
+                assert_eq!(on.key(vk), Some((on, true)));
+            }
+            assert_eq!(on.key(VK_TAB), Some((rest, false)));
+        }
+    }
+
     /// Brief 125: a press and a release on an icon in the box reach its program as from the bar,
     /// by the same calls and so the same messages (an old-style icon: its number and the button's
     /// message); a release over another icon, or a press on the face between the cells, tells
@@ -668,6 +804,7 @@ mod tests {
                 pressed: None,
                 hover: None,
                 tracking: false,
+                link: super::Link::default(),
                 glow: Vec::new(),
                 glow_at: std::time::Instant::now(),
                 hd: None,
@@ -703,6 +840,19 @@ mod tests {
         }
         super::with_open(|o| o.factor = bevel_core::scale::Scale::ONE);
         assert_eq!(super::cell_on_screen((hwnd as isize, 3)), None);
+        // "Customize..." (2027-01-01): a press holds it and opens nothing; let go elsewhere it is let go and
+        // the box stays open (a release over it opens Windows 7's window and closes the box: not here).
+        let link = super::with_open(|o| o.layout.customize).unwrap();
+        let (x, y) = (link.x + 9, link.y + 6);
+        assert!(super::on_link(x, y) && !super::on_link(link.x - 2, y));
+        super::press(x, y, Button::Left, at);
+        assert_eq!(super::with_open(|o| (o.link.held, o.link.lit())), Some((true, true)), "held: still open, underlined");
+        super::release(1, 1, Button::Left, at);
+        assert_eq!(super::with_open(|o| o.link), Some(super::Link::default()));
+        assert!(heard().is_empty(), "no icon heard of it");
+        super::press(x, y, Button::Right, at);
+        assert_eq!(super::with_open(|o| o.link.held), Some(false), "the right button does nothing to it");
+        super::release(x, y, Button::Right, at);
         OPEN.with(|o| *o.borrow_mut() = None);
         tray::set_for_test(Vec::new());
         // SAFETY: the test's own window.

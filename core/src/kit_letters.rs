@@ -66,6 +66,8 @@ pub struct LetterOp {
     vista: bool,
     centered: bool,
     access_key: Option<usize>,
+    /// A link's words (`link`), and its line under all of them, this many 1x rows below the cell's top.
+    link: Option<Option<i32>>,
     /// A small RGBA master to sample into the snapped box, rather than an already sized shell icon.
     sample_picture: bool,
     stock: Option<Stock>,
@@ -400,6 +402,7 @@ fn picture_op(fb: &Framebuffer, Rect { x, y, w, h }: Rect, big: &crate::fb::Icon
         vista: false,
         centered: false,
         access_key: None,
+        link: None,
         sample_picture,
         stock,
         heading: None,
@@ -449,6 +452,23 @@ pub(crate) fn underline_last(key: usize) {
             op.access_key = Some(key);
         }
     });
+}
+
+/// A link of a 7 window in `font`: its words with the cell's top left at (`x`, `y`), and with `row` its
+/// line that many rows further down, as wide as the words (above size 1 as wide as they are at the
+/// final size: 2027-01-01, until then the 1x width times the size, which ended before the last letter).
+/// A focus rectangle noted on the words' own cell is as wide as they are there, too (`lay`).
+pub(crate) fn link(fb: &mut Framebuffer, font: &Font, x: i32, y: i32, text: &str, color: u32, row: Option<i32>) {
+    font.draw(fb, x, y, text, color);
+    let noted = notes(font)
+        && NOTED.with(|ops| {
+            let mut ops = ops.borrow_mut();
+            let last = ops.as_mut().and_then(|v| v.last_mut()).filter(|op| op.text == text);
+            last.map(|op| op.link = Some(row)).is_some()
+        });
+    if let (false, Some(row)) = (noted, row) {
+        fb.hline(x, y + row, font.measure(text), color);
+    }
 }
 
 /// Computer group names use a 15 px base, independent of ordinary labels.
@@ -534,6 +554,7 @@ fn note_line(fb: &Framebuffer, font: &Font, x: i32, y: i32, text: &str, color: u
         vista: crate::aero_controls::vista(),
         centered: false,
         access_key: None,
+        link: None,
         sample_picture: false,
         stock: None,
         heading: None,
@@ -584,6 +605,7 @@ pub(crate) fn note_field(fb: &Framebuffer, font: &Font, x: i32, y: i32, text: &s
         vista: crate::aero_controls::vista(),
         centered: false,
         access_key: None,
+        link: None,
         sample_picture: false,
         stock: None,
         heading: None,
@@ -696,6 +718,7 @@ fn note_focus_as(fb: &Framebuffer, r: Rect, xor: u32, dots: Option<(u32, bool)>)
         vista: false,
         centered: false,
         access_key: None,
+        link: None,
         sample_picture: false,
         stock: None,
         heading: None,
@@ -708,10 +731,9 @@ fn note_focus_as(fb: &Framebuffer, r: Rect, xor: u32, dots: Option<(u32, bool)>)
     true
 }
 
-/// The focus rectangle `r` (1x) at `scale`: its outline at the final size, every other pixel along
+/// The focus rectangle `f` in the final pixels: its outline, every other pixel along
 /// it inverted as Windows 7 draws it (`aero_controls::focus`: one-pixel dots, not 1x dots enlarged).
-fn focus_at(big: &mut Framebuffer, r: Rect, scale: Scale, clip: Rect, xor: u32, dots: Option<(u32, bool)>) {
-    let f = scale.rect(r);
+fn focus_at(big: &mut Framebuffer, f: Rect, clip: Rect, xor: u32, dots: Option<(u32, bool)>) {
     let mut dot = |x: i32, y: i32| {
         if !(clip.contains(x, y) && x >= 0 && y >= 0 && x < big.width && y < big.height) {
             return;
@@ -849,12 +871,18 @@ pub fn laid_text(op: &LetterOp, scale: Scale) -> (&'static Font, f64, (i32, i32)
 
 /// Draws every noted line over `big` (the window's picture at `scale`), each within its clip.
 pub fn lay(big: &mut Framebuffer, ops: &[LetterOp], scale: Scale) {
+    // The last link laid: its 1x place and width, and the column after its words.
+    let mut link_drawn: Option<((i32, i32), i32, i32)> = None;
     for op in ops {
         let _links = op.vista.then(crate::text::vista_links);
         let _input = op.input.then(crate::text::bidi::input);
         let clip = scale.rect(op.shown());
         if let Some((w, h)) = op.focus {
-            focus_at(big, Rect::new(op.at.0, op.at.1, w, h), scale, clip, op.color, op.dots);
+            let mut f = scale.rect(Rect::new(op.at.0, op.at.1, w, h));
+            if let Some((_, _, end)) = link_drawn.filter(|l| (l.0, l.1) == (op.at, w)) {
+                f.w = f.w.max(end - f.x);
+            }
+            focus_at(big, f, clip, op.color, op.dots);
             continue;
         }
         if let Some(field) = &op.field {
@@ -878,6 +906,15 @@ pub fn lay(big: &mut Framebuffer, ops: &[LetterOp], scale: Scale) {
             continue;
         }
         let (font, f, at, text) = laid_text(op, scale);
+        if op.link.is_some() {
+            link_drawn = Some((op.at, op.width, at.0 + font.measure(&text)));
+        }
+        if let Some(row) = op.link.flatten() {
+            let (top, next) = (scale.at(op.at.1 + row), scale.at(op.at.1 + row + 1));
+            let x = scale.at(op.at.0).min(at.0);
+            let line = Rect::new(x, top, at.0 + font.measure(&text) - x, (next - top).max(1));
+            big.fill(crate::luna_masters::meet(line, clip), op.color);
+        }
         crate::seven4::bar::draw_letters_as(big, font, f, false, &text, at, op.color, clip, op.composited);
         if text == op.text && let Some((dx, w)) = op.access_key.and_then(|k| font.key_span(&text, k)) {
             let line = Rect::new(at.0 + dx, at.1 + font.height - 1, w, 1);

@@ -17,7 +17,7 @@
 
 use crate::aero_controls::{self, Glass};
 use crate::fb::{Framebuffer, Rect};
-use crate::kit::{Effect, Form, Key, Mods, Press};
+use crate::kit::{Effect, Form, Key, Mods, Pointer, Press};
 use crate::text::{Font, Fonts};
 use crate::theme::Theme;
 
@@ -203,10 +203,11 @@ impl Form for SevenTaskbarWindow {
             text(fb, BOX_X, 307 + 13 * i as i32, line, aero_controls::TEXT);
         }
         let link = Self::link_rect();
-        font.draw(fb, link.x, link.y, LINK_TEXT, LINK);
-        fb.hline(link.x, LINK_AT.1 + 10, link.w, LINK);
-        if self.focus == Part::Link && keys {
-            aero_controls::focus(fb, link.inset(-1, -1, -1, -1));
+        crate::kit_letters::link(fb, font, link.x, link.y, LINK_TEXT, LINK, Some(LINK_AT.1 + 10 - link.y));
+        // (the Reference PC, 2027-01-01: always underlined, no other colour under the pointer; the dotted
+        // frame on the words' own cell, while the link is held down too)
+        if (self.focus == Part::Link && keys) || self.pressed == Some(Part::Link) {
+            aero_controls::focus(fb, link);
         }
         for (part, r, label, enabled) in [
             (Part::Customize, CUSTOMIZE, "&Customize...", true),
@@ -229,6 +230,9 @@ impl Form for SevenTaskbarWindow {
     }
     fn frame_glass(&self) -> Option<&aero_controls::Glass> {
         Some(&self.glass)
+    }
+    fn pointer(&self, x: i32, y: i32) -> Pointer {
+        if self.hit(x, y) == Some(Part::Link) { Pointer::Hand } else { Pointer::Arrow }
     }
     fn frame_glass_mut(&mut self) -> Option<&mut aero_controls::Glass> {
         Some(&mut self.glass)

@@ -19,7 +19,7 @@
 use crate::aero_controls::{self, Glass};
 use crate::datetime::Moment;
 use crate::fb::{Framebuffer, Icon, Rect};
-use crate::kit::{Effect, Form, Key, Mods, Press};
+use crate::kit::{Effect, Form, Key, Mods, Pointer, Press};
 use crate::text::{Font, Fonts};
 use crate::theme::Theme;
 
@@ -312,10 +312,11 @@ impl Form for SevenDateTime {
         font.draw_label(fb, (NOTIFY_BOX.0 + 15, NOTIFY_BOX.1), NOTIFY_LABEL, i32::MAX, aero_controls::DISABLED_TEXT, keys);
         for (part, at, words) in [(Part::ZoneLink, ZONE_LINK_AT, ZONE_LINK), (Part::HelpLink, HELP_LINK_AT, HELP_LINK)] {
             let r = Self::link_rect(at, words);
-            font.draw(fb, r.x, r.y, words, LINK);
-            fb.hline(r.x, at.1 + 10, r.w, LINK);
-            if self.focus == part && keys {
-                aero_controls::focus(fb, r.inset(-1, -1, -1, -1));
+            crate::kit_letters::link(fb, font, r.x, r.y, words, LINK, Some(at.1 + 10 - r.y));
+            // (the Reference PC, 2027-01-01: always underlined, no other colour under the pointer; the
+            // dotted frame on the words' own cell, while the link is held down too)
+            if (self.focus == part && keys) || self.pressed == Some(part) {
+                aero_controls::focus(fb, r);
             }
         }
         // OK stays the default button whatever has the focus (the Reference PC: the focus on Change
@@ -343,6 +344,9 @@ impl Form for SevenDateTime {
     }
     fn frame_glass(&self) -> Option<&aero_controls::Glass> {
         Some(&self.glass)
+    }
+    fn pointer(&self, x: i32, y: i32) -> Pointer {
+        if matches!(self.hit(x, y), Some(Part::ZoneLink | Part::HelpLink)) { Pointer::Hand } else { Pointer::Arrow }
     }
     fn frame_glass_mut(&mut self) -> Option<&mut aero_controls::Glass> {
         Some(&mut self.glass)

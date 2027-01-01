@@ -13,9 +13,9 @@
 //! size right.
 
 use super::bar::Letters;
-use super::flyout::{frame_line, framed_window as window, paint_band};
+use super::flyout::{frame_line, framed_window as window, link, paint_band};
 use super::frame::Behind;
-use super::menu::{Master, fill, framed, letters, master, picture, put};
+use super::menu::{Master, framed, master, picture, put};
 use crate::art::{Look, Pic};
 use crate::fb::{Framebuffer, Icon, Rect};
 use crate::scale::Scale;
@@ -155,10 +155,7 @@ pub fn paint(l: &VolumeLayout, s: &State, scale: Scale, how: Letters, behind: Op
     put(&mut fb, if s.muted { MUTED } else { SPEAKER }, 0, ZERO, r, scale, clip);
     // "Mixer", underlined under the pointer.
     let font = l.dpi.letters(false);
-    letters(&mut fb, scale, how, font, l.dpi.segoe_px(), false, l.mixer_at, sv::MIXER, so::LINK, false, clip);
-    if s.mixer_hot {
-        fill(&mut fb, Rect::new(l.mixer.x, l.underline_y, l.mixer.w, 1), scale, so::LINK, clip);
-    }
+    link(&mut fb, scale, how, font, l.dpi.segoe_px(), l.mixer_at, sv::MIXER, l.underline_y, s.mixer_hot, s.mixer_focus.then_some(l.mixer_focus));
     if l.edge == 1 {
         frame_line(&mut fb, Rect::new(0, 0, l.width, l.height), scale, so::FRAME);
     }

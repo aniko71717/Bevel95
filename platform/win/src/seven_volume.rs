@@ -7,9 +7,12 @@
 //! closes when anything else is pressed. Under Aero it wears DWM's frame and shadow over the glass
 //! behind it, as the box of hidden icons (tray_box.rs), whose machinery it follows.
 //!
-//! Not shown (shortcut: Windows 7's tooltips over the picture and the mute button, the focus
-//! rectangle after Tab, the sound Windows 7 played when the volume was let go; upgrade if they are
-//! wanted).
+//! "Mixer" as Windows 7 had it (the Reference PC, 2027-01-01): the hand over it, a dotted frame while it is
+//! held down or has the keyboard (Tab; Enter and Space open it then).
+//!
+//! Not shown (shortcut: Windows 7's tooltips over the picture and the mute button, Tab's stops on the
+//! picture and the mute button, the sound Windows 7 played when the volume was let go; upgrade if they
+//! are wanted).
 
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
@@ -27,12 +30,12 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT,
-    VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP,
+    VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetForegroundWindow, IsWindow, KillTimer, PostMessageW, SW_SHOW,
     SetForegroundWindow, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP,
 };
 
@@ -75,6 +78,8 @@ struct Open {
     tracking: bool,
     pressed: Option<Part>,
     grab: Option<i32>,
+    /// The keyboard is on "Mixer" (Tab), not on the slider.
+    mixer_key: bool,
     glow: Vec<(PointerPart, f32, i32)>,
     glow_at: Instant,
     /// Drawn sharp at the size (2026-12-15, stage 6: `seven4::volume`): the letters' way; None: the
@@ -157,6 +162,7 @@ pub fn open(owner: HWND) -> bool {
             tracking: false,
             pressed: None,
             grab: None,
+            mixer_key: false,
             glow: Vec::new(),
             glow_at: Instant::now(),
             hd: crate::tray_box::sharp_letters(factor),
@@ -334,6 +340,10 @@ fn mouse_move(hwnd: HWND, x: i32, y: i32) {
         return;
     }
     let part = part_at(x, y);
+    // (the mouse is held for the flyout then: Windows asks for no pointer)
+    if with_open(|o| o.pressed == Some(Part::Mixer)) == Some(true) {
+        crate::tray_box::show_pointer(part == Some(Part::Mixer));
+    }
     if with_open(|o| std::mem::replace(&mut o.hover, part) != part).unwrap_or(false) {
         glow_step(hwnd, true);
     }
@@ -385,7 +395,16 @@ fn repeat(hwnd: HWND) {
 /// The slider's keys: Up and Left louder, Down and Right softer, Page Up and Down a page, Home the
 /// loudest, End silent; Esc and Enter close.
 fn key(hwnd: HWND, vk: u16) {
+    let on_mixer = with_open(|o| std::mem::take(&mut o.mixer_key)).unwrap_or(false);
     match vk {
+        VK_TAB => {
+            with_open(|o| o.mixer_key = !on_mixer);
+            repaint(hwnd);
+        }
+        VK_RETURN | VK_SPACE if on_mixer => {
+            close(false);
+            volume_popup::open_mixer();
+        }
         VK_UP | VK_LEFT => step(hwnd, LINE),
         VK_DOWN | VK_RIGHT => step(hwnd, -LINE),
         VK_PRIOR => step(hwnd, PAGE),
@@ -395,7 +414,9 @@ fn key(hwnd: HWND, vk: u16) {
         VK_ESCAPE | VK_RETURN => {
             close(true);
         }
-        _ => {}
+        _ => {
+            with_open(|o| o.mixer_key = on_mixer);
+        }
     }
 }
 
@@ -458,6 +479,7 @@ fn state(o: &Open) -> State {
         mute: boxes[1],
         thumb_hot: o.grab.is_some() || o.hover == Some(Part::Thumb),
         mixer_hot: o.hover == Some(Part::Mixer),
+        mixer_focus: o.mixer_key || o.pressed == Some(Part::Mixer),
         ..o.shown
     }
 }
@@ -550,6 +572,7 @@ pub unsafe extern "system" fn seven_volume_proc(hwnd: HWND, msg: u32, wparam: WP
             }
             return 0;
         }
+        WM_SETCURSOR if crate::tray_box::hand_on_link(hwnd, lparam, |x, y| part_at(x, y) == Some(Part::Mixer)) => return 1,
         WM_LBUTTONDOWN => {
             let (x, y) = point(lparam);
             mouse_down(hwnd, x, y);

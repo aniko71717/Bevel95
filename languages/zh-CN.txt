@@ -236,6 +236,7 @@ Bevel95 (Ctrl+Win+T switches back) = Bevel95（按 Ctrl+Win+T 切换回来）
 Volume = 音量
 Show desktop = 显示桌面
 Show hidden icons = 显示隐藏的图标
+Click here to select what icons appear on the taskbar. = 单击可选择在任务栏上显示的图标。
 Customize... = 自定义...
 Speed: {speed} = 速度：{speed}
 Sent: {count} packets = 已发送：{count} 个数据包

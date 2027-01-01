@@ -237,6 +237,7 @@ Bevel95 (Ctrl+Win+T switches back) = לחזרה ל-Bevel95 הקש Ctrl+Win+T
 Volume = עוצמת קול
 Show desktop = הצג את שולחן העבודה
 Show hidden icons = הצג סמלים מוסתרים
+Click here to select what icons appear on the taskbar. = לחץ כאן כדי לבחור אילו סמלים יופיעו בשורת המשימות.
 Customize... = התאמה אישית...
 Speed: {speed} = מהירות: {speed}
 Sent: {count} packets = נשלחו: {count} מנות

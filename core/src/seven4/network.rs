@@ -12,7 +12,7 @@
 //! from their native 32 and 48 at the final size.
 
 use super::bar::Letters;
-use super::flyout::{frame_line, framed_window, paint_band};
+use super::flyout::{frame_line, framed_window, link, paint_band};
 use super::frame::Behind;
 use super::menu::{Limit, Master, fill, framed, letters, letters_bold, letters_bold_within, letters_within, master, put};
 use super::volume::native_in;
@@ -136,10 +136,7 @@ pub fn paint(l: &NetworkLayout, networks: &[Connected], wifi: &[InRange], s: &St
         from_ink(&mut fb, scale, how, font, px, (e + ax, top + ay), "Internet access", n.access.words(), sn::INK, false);
     }
     // The link, underlined under the pointer.
-    letters(&mut fb, scale, how, font, px, false, l.link_at, sn::LINK, so::LINK, false, clip);
-    if s.link_hot {
-        fill(&mut fb, l.underline, scale, so::LINK, clip);
-    }
+    link(&mut fb, scale, how, font, px, l.link_at, sn::LINK, l.underline.y, s.link_hot, s.link_focus.then_some(l.link_focus));
     if e == 1 {
         frame_line(&mut fb, Rect::new(0, 0, l.width, l.height), scale, so::FRAME);
     }

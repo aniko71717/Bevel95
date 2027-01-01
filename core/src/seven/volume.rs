@@ -105,6 +105,9 @@ pub struct VolumeLayout {
     pub mixer: Rect,
     pub mixer_at: (i32, i32),
     pub underline_y: i32,
+    /// The dotted frame round it while it is held down or has the keyboard (the Reference PC: 35 x 21
+    /// round a line of 29, `overflow-link-20270101`).
+    pub mixer_focus: Rect,
 }
 
 /// The device's picture's side and the speaker's (mmres.dll 3010 and SndVol.exe's 110, 111).
@@ -137,6 +140,7 @@ pub fn layout(dpi: Dpi, edge: i32) -> VolumeLayout {
         mixer: Rect::new(mixer_at.0, mixer_at.1, font.measure(MIXER), font.height),
         mixer_at,
         underline_y: band.y + UNDERLINE,
+        mixer_focus: Rect::new(mixer_at.0 - 3, band.y + 11, font.measure(MIXER) + 6, 21),
     }
 }
 
@@ -191,6 +195,8 @@ pub struct State {
     pub mute: (Press, u8),
     pub thumb_hot: bool,
     pub mixer_hot: bool,
+    /// "Mixer" is held down or has the keyboard: its dotted frame.
+    pub mixer_focus: bool,
 }
 
 /// A pixel of a straight-alpha picture `w` wide.
@@ -294,6 +300,9 @@ pub fn paint(fb: &mut Framebuffer, l: &VolumeLayout, s: &State) {
     l.dpi.letters(false).draw(fb, l.mixer_at.0, l.mixer_at.1, MIXER, overflow::LINK);
     if s.mixer_hot {
         fb.fill(Rect::new(l.mixer.x, l.underline_y, l.mixer.w, 1), overflow::LINK);
+    }
+    if s.mixer_focus {
+        overflow::focus_dots(fb, l.mixer_focus);
     }
     if e == 1 {
         fb.frame(Rect::new(0, 0, l.width, l.height), overflow::FRAME, overflow::FRAME);

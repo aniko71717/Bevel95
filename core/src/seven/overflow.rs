@@ -23,6 +23,15 @@
 //! measures (100%'s margins 15, 18, 7, 7, band 43, link at 17, 17, scaled at the others), which
 //! agree with Aero's at 100% for one and two icons; only the Aero box follows the measures above.
 //!
+//! The link (2027-01-01, the person: it "feels oddly inactive"; measured on the Windows 7 Reference PCs,
+//! `overflow-link-20270101`, under Basic with the mouse, under Aero with the keyboard): at rest 0066CC
+//! without a line; under the pointer the same colour underlined, `UNDERLINE` rows down the band from the
+//! ink's first column to its last, the pointer the hand, and after the usual pause the
+//! tooltip "Click here to select what icons appear on the taskbar."; held down the same, and still
+//! underlined with the pointer moved off it (the arrow then). It opens at the button's release over it,
+//! not at the press, and the box closes; let go elsewhere nothing happens. With the keyboard on it (Up
+//! from the arrow) it is underlined, without a dotted frame; Enter and Space open it.
+//!
 //! Under the pointer an icon's whole cell has the box the bar's icons have (TrayNotify::Toolbar,
 //! picture 1061, fading in and out in four steps; pressed, its pressed state): measured exact on
 //! Windows 7 at 150%, over the white face.
@@ -43,6 +52,8 @@ pub(crate) const BAND_FADE: [u32; 5] = [0xFFCC_D9EA, 0xFFD9_E3F0, 0xFFE8_EEF7, 0
 pub const BAND: u32 = 0xFFF1_F5FB;
 pub const LINK: u32 = 0xFF00_66CC;
 pub const CUSTOMIZE: &str = "Customize...";
+/// The link's underline's row down the band (the flyouts' links' alike).
+pub(crate) const UNDERLINE: i32 = 27;
 /// Windows 7 Basic's band's rows at 100%, and where the link's ink begins in it.
 const BAND_H: i32 = 43;
 const LINK_X: i32 = 17;
@@ -91,6 +102,8 @@ pub struct BoxLayout {
     /// Where the link's letters are drawn from (their cell's top-left corner), and their size.
     pub customize_at: (i32, i32),
     pub letters_px: i32,
+    /// The link's line while it is lit.
+    pub underline: Rect,
 }
 
 /// The columns of a box of `n` icons: the square root rounded up (two icons in a row, as on the
@@ -146,7 +159,30 @@ pub fn layout(dpi: Dpi, n: usize, aero: bool) -> BoxLayout {
     let customize_at = (ink_x - dx, ink_y - dy);
     let hit_width = if translated { link_width } else { font.measure(link) };
     let customize = Rect::new(customize_at.0, customize_at.1, hit_width, font.height);
-    BoxLayout { width, height, cells, icons, columns, rows, band, customize, link, customize_at, letters_px: dpi.segoe_px() }
+    let underline = Rect::new(ink_x, band.y + UNDERLINE, ink_columns(font, link), 1);
+    BoxLayout { width, height, cells, icons, columns, rows, band, customize, link, customize_at, letters_px: dpi.segoe_px(), underline }
+}
+
+/// The columns the ink of `text` covers.
+pub(crate) fn ink_columns(font: &crate::text::Font, text: &str) -> i32 {
+    let mut fb = Framebuffer::new(font.measure(text) + 4, font.height + 4, 0);
+    font.draw(&mut fb, 0, 0, text, LINK);
+    let ink = |x: &i32| (0..fb.height).any(|y| fb.get(*x, y) != 0);
+    let (first, last) = ((0..fb.width).find(ink), (0..fb.width).rev().find(ink));
+    first.zip(last).map_or(0, |(a, b)| b - a + 1)
+}
+
+/// The dotted frame Windows 7 put round a flyout's link that has the keyboard or is held down: every
+/// other pixel of `r`'s edge inverted, its corner first (measured on the volume's and the network's).
+pub(crate) fn focus_dots(fb: &mut Framebuffer, r: Rect) {
+    for y in r.y..r.bottom() {
+        for x in r.x..r.right() {
+            let edge = x == r.x || y == r.y || x == r.right() - 1 || y == r.bottom() - 1;
+            if edge && (x - r.x + y - r.y) % 2 == 0 && x >= 0 && y >= 0 && x < fb.width && y < fb.height {
+                fb.set(x, y, fb.get(x, y) ^ 0x00FF_FFFF);
+            }
+        }
+    }
 }
 
 /// Where the first ink of `text` drawn at (0, 0) is: its leftmost column and its top row.
@@ -179,13 +215,17 @@ pub fn icon_at(l: &BoxLayout, x: i32, y: i32) -> Option<usize> {
 
 /// Paints the Basic box into `fb` (at least `l.width` x `l.height`): the frame, the face, each icon's
 /// cell in its state (`boxes`, in the icons' order, as `SevenBar::tray_boxes`), each icon at the
-/// scale's size (a picture of another size shrunk or enlarged by averaging, as on the bar).
-pub fn paint(fb: &mut Framebuffer, l: &BoxLayout, icons: &[Option<Icon>], boxes: &[(Press, u8)]) {
+/// scale's size (a picture of another size shrunk or enlarged by averaging, as on the bar). `lit`:
+/// the link has the pointer or the keyboard, or is held down.
+pub fn paint(fb: &mut Framebuffer, l: &BoxLayout, icons: &[Option<Icon>], boxes: &[(Press, u8)], lit: bool) {
     fb.fill(Rect::new(0, 0, l.width, l.height), FACE);
     paint_band(fb, l.band);
     // The link's letters: Windows 7's Segoe UI at the box's scale.
     let font = crate::text::segoe(l.letters_px, false);
     font.draw(fb, l.customize_at.0, l.customize_at.1, l.link, LINK);
+    if lit {
+        fb.fill(l.underline, LINK);
+    }
     fb.frame(Rect::new(0, 0, l.width, l.height), FRAME, FRAME);
     for (&(press, lit), &cell) in boxes.iter().zip(&l.cells) {
         super::lay_box(fb, super::TRAY_BOX_PIC, 31, press, lit, cell);
@@ -220,11 +260,12 @@ pub fn paint_aero(
     screen: (i32, i32),
     icons: &[Option<Icon>],
     boxes: &[(Press, u8)],
+    lit: bool,
 ) {
     let [left, top, ..] = flyout::SHADOW;
     flyout::paint(fb, dpi, left, top, l.width, l.height, glass, at, screen);
     let mut window = Framebuffer::new(l.width, l.height, 0);
-    paint(&mut window, l, icons, boxes);
+    paint(&mut window, l, icons, boxes, lit);
     let e = flyout::border(dpi);
     fb.blit_part(&window, Rect::new(e, e, l.width - 2 * e, l.height - 2 * e), left + e, top + e);
 }
@@ -263,12 +304,21 @@ mod tests {
         assert_eq!(l.icons, [Rect::new(24, 16, 16, 16), Rect::new(56, 16, 16, 16)]);
         assert_eq!(l.cells[1], Rect::new(48, 8, 32, 32));
         let mut fb = Framebuffer::new(l.width, l.height, 0);
-        paint(&mut fb, &l, &[None, None], &[]);
-        let ink = |x: i32, y: i32| fb.get(x, y) != BAND;
+        paint(&mut fb, &l, &[None, None], &[], false);
+        let ink =|x: i32, y: i32| fb.get(x, y) != BAND;
         let band = (64..73).flat_map(|y| (2..97).map(move |x| (x, y)));
         assert_eq!(band.clone().filter(|&(x, y)| ink(x, y)).map(|(x, _)| x).min(), Some(17), "the link's ink from column 17");
         assert!((2..97).any(|x| ink(x, 64)) && !(2..97).any(|x| ink(x, 63)), "from row 64");
         assert!(l.customize.contains(30, 68), "a click on the words reaches the link");
+        // Lit: one line more, 65 columns from the ink's first (the Reference PC: 842..906, row 711, in a box
+        // at 825, 637), nothing else.
+        assert_eq!(l.underline, Rect::new(17, 74, 65, 1));
+        let mut lit = Framebuffer::new(l.width, l.height, 0);
+        paint(&mut lit, &l, &[None, None], &[], true);
+        for (x, y) in (0..l.height).flat_map(|y| (0..l.width).map(move |x| (x, y))) {
+            let want = if l.underline.contains(x, y) { LINK } else { fb.get(x, y) };
+            assert_eq!(lit.get(x, y), want, "{x}, {y}");
+        }
         // Windows 7's Aero boxes (their faces, inside the frame): one icon and five.
         // (100% only since 2026-12-15: Windows 7's per-size boxes went with their layouts.)
         let faces = [(Dpi::P100, 1, 97, 89), (Dpi::P100, 5, 114, 121)];
@@ -306,7 +356,7 @@ mod tests {
         let mut fb = Framebuffer::new(l.width + left + right, l.height + top + bottom, 0xFF00_0000);
         let red = Icon { width: 16, height: 16, pixels: vec![0xFFFF_0000; 256] };
         let glass = Framebuffer::new(l.width, l.height, 0xFF00_2761);
-        paint_aero(&mut fb, Dpi::P100, &l, &glass, (1705, 927), (1920, 1080), &[Some(red)], &[]);
+        paint_aero(&mut fb, Dpi::P100, &l, &glass, (1705, 927), (1920, 1080), &[Some(red)], &[], false);
         let at = |x: i32, y: i32| fb.get(left + x, top + y) & 0xFF_FFFF;
         assert_eq!([at(7, 40), at(56, 103), at(8, 8), at(l.icons[0].x, l.icons[0].y)], [0x0E1F37, 0xCFD7E1, 0xFFFFFF, 0xFF0000]);
         assert_eq!(fb.get(0, 0), 0xFF00_0000, "the shadow's corner over black");
@@ -318,7 +368,7 @@ mod tests {
         let l = layout(Dpi::P100, 1, false);
         let mut fb = Framebuffer::new(l.width, l.height, 0);
         let red = Icon { width: 32, height: 32, pixels: vec![0xFFFF_0000; 1024] };
-        paint(&mut fb, &l, &[Some(red)], &[]);
+        paint(&mut fb, &l, &[Some(red)], &[], false);
         assert_eq!(fb.get(0, 0), FRAME);
         assert_eq!(fb.get(l.width - 1, l.height - 1), FRAME);
         assert_eq!(fb.get(1, 1), FACE);
@@ -336,8 +386,8 @@ mod tests {
     fn the_cell_under_the_pointer_lights() {
         let l = layout(Dpi::P100, 1, false);
         let (mut off, mut on) = (Framebuffer::new(l.width, l.height, 0), Framebuffer::new(l.width, l.height, 0));
-        paint(&mut off, &l, &[None], &[]);
-        paint(&mut on, &l, &[None], &[(Press::Hot, 255)]);
+        paint(&mut off, &l, &[None], &[], false);
+        paint(&mut on, &l, &[None], &[(Press::Hot, 255)], false);
         let c = l.cells[0];
         assert_eq!((c.w, c.h), (32, 32));
         let changed: Vec<(i32, i32)> = (0..l.height).flat_map(|y| (0..l.width).map(move |x| (x, y))).filter(|&(x, y)| off.get(x, y) != on.get(x, y)).collect();

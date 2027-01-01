@@ -501,13 +501,13 @@ impl NotificationArea {
         self.paint_rows(fb, f);
 
         let r = l.restore;
-        let link = if self.always { 0xFF7E_859C } else { 0xFF00_66CC };
-        f.draw(fb, r.x, r.y, tr("Restore default icon behaviors"), link);
-        if !self.always && crate::luna_controls::is_hot(r) {
-            fb.hline(r.x, r.bottom() - 2, r.w, link);
-        }
+        // (the Reference PC, 2027-01-01: lighter and underlined under the pointer and while held
+        // down; the dotted frame on the words' own cell)
+        let lit = !self.always && (crate::luna_controls::is_hot(r) || self.pressed == Some(Part::Restore));
+        let link = if self.always { 0xFF7E_859C } else if lit { 0xFF33_99FF } else { 0xFF00_66CC };
+        crate::kit_letters::link(fb, f, r.x, r.y, tr("Restore default icon behaviors"), link, lit.then_some(r.h - 2));
         if self.keys && self.focus == Part::Restore {
-            aero::focus(fb, r.inset(-1, 0, -1, 0));
+            aero::focus(fb, r);
         }
         let a = l.always;
         aero::lit_by(Some(a), (a.x, a.y + 1), || {

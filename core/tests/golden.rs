@@ -3502,7 +3502,7 @@ fn seven_box_scene() -> Framebuffer {
     screen.blit(&fb, 0, bar_top);
     let (x, y) = overflow::place(seven::overflow_centre(dpi, l.zone), bar_top, b.width, b.height, Rect::new(0, 0, width, screen.height));
     let mut boxed = Framebuffer::new(b.width, b.height, 0);
-    overflow::paint(&mut boxed, &b, &[Some(pic(&MAIL)), Some(pic(&DOCUMENT)), Some(pic(&FOLDER))], &[]);
+    overflow::paint(&mut boxed, &b, &[Some(pic(&MAIL)), Some(pic(&DOCUMENT)), Some(pic(&FOLDER))], &[], false);
     screen.blit(&boxed, x, y);
     screen
 }
@@ -4271,6 +4271,30 @@ fn xp_scenes() -> Vec<Scene> {    use bevel_core::paint::PointerPart;
                 image: seven_form_scene(seven_date_time_window(basic), q),
             });
         }
+    }
+    // 2027-01-01, the person: "the customize text you click on in 7 feels oddly inactive": the 7 look's
+    // text links in every state, as measured on the Reference PCs.
+    for (q, label) in [(4, "1"), (6, "1-5"), (8, "2")] {
+        for (aero, look) in [(true, "aero"), (false, "basic")] {
+            scenes.push(Scene {
+                section,
+                name: format!("win7-customize-link-{look}-{label}"),
+                caption: "The box of hidden icons' Customize... at rest, and underlined under the pointer, held down or with the keyboard on it (Windows 7 showed the same for all three)",
+                image: customize_link_scene(q, aero),
+            });
+            scenes.push(Scene {
+                section,
+                name: format!("win7-window-links-{look}-{label}"),
+                caption: "The links in the 7 look's own windows at rest, under the pointer, held down and with the keyboard on them: Restore default icon behaviors (Notification Area Icons), How do I customize the taskbar? (Taskbar and Start Menu Properties), the two of Date and Time",
+                image: window_links_scene(q, !aero),
+            });
+        }
+        scenes.push(Scene {
+            section,
+            name: format!("win7-flyout-links-{label}"),
+            caption: "The flyouts' links in their bands: the volume's Mixer at rest, under the pointer, held down and with the keyboard; the network's Open Network and Sharing Center at rest, under the pointer, held down or with the keyboard",
+            image: flyout_links_scene(q),
+        });
     }
     scenes
 }
@@ -5112,11 +5136,12 @@ fn hd_glass(x: i32, y: i32, w: i32, h: i32) -> Framebuffer {
 /// 7's box of three hidden icons at Bevel95's size `quarters` from its masters, with Aero (on the
 /// made-up backdrop's glass) or Basic, the middle cell under the pointer.
 fn seven_hd_box_scene(quarters: i32, aero: bool) -> Framebuffer {
-    seven_box_picture(quarters, aero, true)
+    seven_box_picture(quarters, aero, true, false)
 }
 
 /// The tray box at its own size, or enlarged from its masters. No hot cell during a drag.
-fn seven_box_picture(quarters: i32, aero: bool, hover: bool) -> Framebuffer {
+/// `lit`: its link underlined.
+fn seven_box_picture(quarters: i32, aero: bool, hover: bool, lit: bool) -> Framebuffer {
     use bevel_core::seven::{Dpi, Press, overflow};
     let scale = Scale::from_quarters(quarters);
     let l = overflow::layout(Dpi::P100, if hover || aero { 3 } else { 1 }, aero);
@@ -5130,9 +5155,9 @@ fn seven_box_picture(quarters: i32, aero: bool, hover: bool) -> Framebuffer {
         let paint = |colour| {
             let mut fb = Framebuffer::new(l.width + left + right, l.height + top + bottom, colour);
             if aero {
-                overflow::paint_aero(&mut fb, Dpi::P100, &l, &glass, (x1, y1), (1280, 1024), &icons, &boxes);
+                overflow::paint_aero(&mut fb, Dpi::P100, &l, &glass, (x1, y1), (1280, 1024), &icons, &boxes, lit);
             } else {
-                overflow::paint(&mut fb, &l, &icons, &boxes);
+                overflow::paint(&mut fb, &l, &icons, &boxes, lit);
             }
             fb
         };
@@ -5141,16 +5166,156 @@ fn seven_box_picture(quarters: i32, aero: bool, hover: bool) -> Framebuffer {
         return hd_over_backdrop(&black, &shares, scale, (x1 - left, y1 - top), (x1 + l.width + 40, y1 + l.height + 40));
     }
     let behind = aero.then(|| bevel_core::seven4::frame::Behind { glass: &glass, at: (scale.len(x1), scale.len(y1)), screen: (scale.len(1280), scale.len(1024)) });
-    let (pic, shares) = bevel_core::seven4::flyout::tray_box(&l, scale, bevel_core::seven4::bar::Letters::Smooth, &icons, &boxes, behind);
+    let (pic, shares) = bevel_core::seven4::flyout::tray_box(&l, scale, bevel_core::seven4::bar::Letters::Smooth, &icons, &boxes, lit, behind);
     let [sl, st, ..] = bevel_core::seven4::frame::shadow(scale);
     let at = if aero { (scale.len(x1) - sl, scale.len(y1) - st) } else { (scale.len(x1), scale.len(y1)) };
     hd_over_backdrop(&pic, &shares, scale, at, (scale.len(x1 + l.width + 40), scale.len(y1 + l.height + 40)))
 }
 
+/// Pictures under one another on a plain ground, a small gap between them.
+fn stacked(rows: &[Framebuffer]) -> Framebuffer {
+    let gap = 6;
+    let w = rows.iter().map(|r| r.width).max().unwrap_or(0) + 2 * gap;
+    let mut out = Framebuffer::new(w, gap + rows.iter().map(|r| r.height + gap).sum::<i32>(), rgb(0x808080));
+    let mut y = gap;
+    for r in rows {
+        out.blit(r, gap, y);
+        y += r.height + gap;
+    }
+    out
+}
+
+/// The 1x rectangle `r` of a picture drawn at `scale`.
+fn cut(pic: &Framebuffer, r: Rect, scale: Scale) -> Framebuffer {
+    let r = scale.rect(r);
+    let mut out = Framebuffer::new(r.w, r.h, 0);
+    for y in 0..r.h {
+        for x in 0..r.w {
+            out.set(x, y, pic.get(r.x + x, r.y + y));
+        }
+    }
+    out
+}
+
+/// The link `part` of a 7 window at rest, under the pointer, held down and with the keyboard on it, as
+/// the host paints each (it gives no pointer's place while a button is held).
+fn window_link_states<F: bevel_core::kit::Form>(make: impl Fn() -> F, part: F::Part, quarters: i32) -> Vec<Framebuffer> {
+    let f = Fonts { regular: bevel_core::text::tahoma_cleartype(false), bold: bevel_core::text::tahoma_cleartype(true) };
+    let mut laid = make();
+    laid.layout(&f);
+    let (w, h) = laid.size();
+    let on: Vec<(i32, i32)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| laid.hit(x, y) == Some(part)).collect();
+    let (x0, y0) = (on.iter().map(|p| p.0).min().unwrap(), on.iter().map(|p| p.1).min().unwrap());
+    let (x1, y1) = (on.iter().map(|p| p.0).max().unwrap(), on.iter().map(|p| p.1).max().unwrap());
+    let around = Rect::new(x0 - 4, y0 - 4, x1 - x0 + 9 + 12, y1 - y0 + 9);
+    (0..4)
+        .map(|state| {
+            let mut w = make();
+            match state {
+                2 => w.set_pressed(Some(part)),
+                3 => {
+                    w.set_focus(part);
+                    w.show_keys();
+                }
+                _ => {}
+            }
+            let hot = (state == 1).then_some((x0 + 5, y0 + 5));
+            cut(&bevel_core::luna_controls::with_hot(hot, || seven_form_scene(w, quarters)), around, Scale::from_quarters(quarters))
+        })
+        .collect()
+}
+
+/// The links in the 7 look's own windows, four states each.
+fn window_links_scene(quarters: i32, basic: bool) -> Framebuffer {
+    use bevel_core::seven::{date_time, taskbar_props};
+    let mut rows = window_link_states(|| seven_notify_window(basic, false), bevel_core::seven_notify::Part::Restore, quarters);
+    rows.extend(window_link_states(|| seven_taskbar_window(basic), taskbar_props::Part::Link, quarters));
+    rows.extend(window_link_states(|| seven_date_time_window(basic), date_time::Part::ZoneLink, quarters));
+    rows.extend(window_link_states(|| seven_date_time_window(basic), date_time::Part::HelpLink, quarters));
+    stacked(&rows)
+}
+
+/// "Customize..." at rest and lit (under the pointer, held down, or with the keyboard: Windows 7 showed
+/// the same for all three).
+fn customize_link_scene(quarters: i32, aero: bool) -> Framebuffer {
+    stacked(&[false, true].map(|lit| seven_box_picture(quarters, aero, false, lit)))
+}
+
+/// The volume's "Mixer" (at rest, under the pointer, held down, with the keyboard) and the network's
+/// link (the same four) in their bands.
+fn flyout_links_scene(quarters: i32) -> Framebuffer {
+    use bevel_core::seven::{Dpi, network, volume};
+    use bevel_core::seven4::bar::Letters;
+    let scale = Scale::from_quarters(quarters);
+    let mut rows = Vec::new();
+    let (v, n) = (volume::layout(Dpi::P100, 1), network::layout(Dpi::P100, 1, 1, None, i32::MAX));
+    for (hot, focus) in [(false, false), (true, false), (true, true), (false, true)] {
+        let state = volume::State { level: 0.5, mixer_hot: hot, mixer_focus: focus, ..volume::State::default() };
+        let pic = if quarters == 4 {
+            let mut fb = Framebuffer::new(v.width, v.height, 0);
+            volume::paint(&mut fb, &v, &state);
+            fb
+        } else {
+            bevel_core::seven4::volume::paint(&v, &state, scale, Letters::Smooth, None).0
+        };
+        rows.push(cut(&pic, v.band, scale));
+    }
+    for (hot, focus) in [(false, false), (true, false), (true, true)] {
+        let state = network::State { link_hot: hot, link_focus: focus, ..network::State::default() };
+        let pic = if quarters == 4 {
+            let mut fb = Framebuffer::new(n.width, n.height, 0);
+            network::paint(&mut fb, &n, &[], &[], &state);
+            fb
+        } else {
+            bevel_core::seven4::network::paint(&n, &[], &[], &state, scale, Letters::Smooth, None).0
+        };
+        rows.push(cut(&pic, n.band, scale));
+    }
+    stacked(&rows)
+}
+
+/// At every size a window's link's line is as wide as its words are drawn there (2027-01-01: until then
+/// the 1x width times the size, which ended before the last letter).
+#[test]
+fn a_links_line_is_as_wide_as_its_words() {
+    use bevel_core::seven::{date_time, taskbar_props};
+    for q in [4, 5, 6, 7, 8, 12] {
+        let links = [
+            ("taskbar", window_link_states(|| seven_taskbar_window(true), taskbar_props::Part::Link, q).swap_remove(0)),
+            ("zone", window_link_states(|| seven_date_time_window(true), date_time::Part::ZoneLink, q).swap_remove(0)),
+            ("help", window_link_states(|| seven_date_time_window(true), date_time::Part::HelpLink, q).swap_remove(0)),
+            ("restore", window_link_states(|| seven_notify_window(true, false), bevel_core::seven_notify::Part::Restore, q).swap_remove(1)),
+        ];
+        for (name, pic) in links {
+            let ground = pic.get(0, 0);
+            // (the longest run of one colour is the line)
+            let (row, a, b) = (0..pic.height)
+                .map(|y| {
+                    let (mut best, mut from) = ((y, 0, 0), 0);
+                    for x in 1..=pic.width {
+                        if x == pic.width || pic.get(x, y) != pic.get(from, y) {
+                            if pic.get(from, y) != ground && x - from > best.2 - best.1 {
+                                best = (y, from, x);
+                            }
+                            from = x;
+                        }
+                    }
+                    best
+                })
+                .max_by_key(|r| r.2 - r.1)
+                .unwrap();
+            let inked: Vec<i32> = (0..pic.width).filter(|&x| (0..row).any(|y| pic.get(x, y) != ground)).collect();
+            let (first, last) = (inked[0], inked[inked.len() - 1]);
+            let near = (q + 3) / 4 + 1;
+            assert!((a - first).abs() <= near && (b - 1 - last).abs() <= near, "{name} at {q}: the line {a}..{b}, the words {first}..={last}");
+        }
+    }
+}
+
 /// The copy overlaps the insertion mark as the pointer goes beyond the last icon.
 fn seven_drag_scene(quarters: i32, aero: bool) -> Framebuffer {
     use bevel_core::seven::{Dpi, overflow, tray_drag::{self, Place}};
-    let mut scene = seven_box_picture(quarters, aero, false);
+    let mut scene = seven_box_picture(quarters, aero, false, false);
     let scale = Scale::from_quarters(quarters);
     let layout = overflow::layout(Dpi::P100, if aero { 3 } else { 1 }, aero);
     let icons: Vec<Rect> = layout.icons.iter().map(|r| scale.rect(*r)).collect();
@@ -5225,7 +5390,7 @@ fn the_sharp_flyouts_are_as_large_as_their_windows() {
     for q in [5, 6, 7, 8, 10, 12, 16] {
         let s = Scale::from_quarters(q);
         let behind = bevel_core::seven4::frame::Behind { glass: &glass, at: (100, 100), screen: (1920, 1080) };
-        let (pic, shares) = bevel_core::seven4::flyout::tray_box(&l, s, bevel_core::seven4::bar::Letters::Smooth, &[None, None], &[(Press::Normal, 0); 2], Some(behind));
+        let (pic, shares) = bevel_core::seven4::flyout::tray_box(&l, s, bevel_core::seven4::bar::Letters::Smooth, &[None, None], &[(Press::Normal, 0); 2], false, Some(behind));
         let [a, b, c, d] = bevel_core::seven4::frame::shadow(s);
         assert_eq!((pic.width, pic.height), (a + s.len(l.width) + c, b + s.len(l.height) + d), "q {q}");
         assert_eq!(shares.len(), (pic.width * pic.height) as usize);

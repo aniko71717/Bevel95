@@ -237,6 +237,7 @@ Bevel95 (Ctrl+Win+T switches back) = Bevel95 (naciśnij Ctrl+Win+T, aby wrócić
 Volume = Głośność
 Show desktop = Pokaż pulpit
 Show hidden icons = Pokaż ukryte ikony
+Click here to select what icons appear on the taskbar. = Kliknij tutaj, aby wybrać ikony wyświetlane na pasku zadań.
 Customize... = Dostosuj...
 Speed: {speed} = Szybkość: {speed}
 Sent: {count} packets = Wysłane pakiety: {count}

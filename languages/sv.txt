@@ -237,6 +237,7 @@ Bevel95 (Ctrl+Win+T switches back) = Bevel95 (Ctrl+Win+T växlar tillbaka)
 Volume = Volym
 Show desktop = Visa skrivbordet
 Show hidden icons = Visa dolda ikoner
+Click here to select what icons appear on the taskbar. = Klicka här om du vill välja vilka ikoner som ska visas i Aktivitetsfältet.
 Customize... = Anpassa...
 Speed: {speed} = Hastighet: {speed}
 Sent: {count} packets = Skickat: {count} paket

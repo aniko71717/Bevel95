@@ -237,6 +237,7 @@ Bevel95 (Ctrl+Win+T switches back) = Bevel95 (Ctrl+Win+T para volver)
 Volume = Volumen
 Show desktop = Mostrar escritorio
 Show hidden icons = Mostrar iconos ocultos
+Click here to select what icons appear on the taskbar. = Haga clic aquí para seleccionar los iconos que aparecen en la barra de tareas.
 Customize... = Personalizar...
 Speed: {speed} = Velocidad: {speed}
 Sent: {count} packets = Paquetes enviados: {count}

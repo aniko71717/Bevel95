@@ -38,11 +38,11 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, IsWindow, PostMessageW, SW_SHOW, SWP_NOACTIVATE,
     SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_TIMER, WS_EX_LAYERED,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -200,6 +200,8 @@ struct Open {
     hover: Option<Part>,
     tracking: bool,
     pressed: Option<Part>,
+    /// The keyboard is on "Open Network and Sharing Center" (Tab).
+    link_key: bool,
     glow: Vec<(PointerPart, f32, i32)>,
     glow_at: Instant,
     /// The Wi-Fi networks in range (as read, and as the list shows them), the selected one, and
@@ -290,6 +292,7 @@ pub fn open(owner: HWND) -> bool {
             hover: None,
             tracking: false,
             pressed: None,
+            link_key: false,
             glow: Vec::new(),
             glow_at: Instant::now(),
             found,
@@ -584,6 +587,10 @@ fn mouse_move(hwnd: HWND, x: i32, y: i32) {
         unsafe { TrackMouseEvent(&mut track) };
     }
     let part = part_at(x, y);
+    // (the mouse is held for the flyout then: Windows asks for no pointer)
+    if with_open(|o| o.pressed == Some(Part::Link)) == Some(true) {
+        crate::tray_box::show_pointer(part == Some(Part::Link));
+    }
     if with_open(|o| std::mem::replace(&mut o.hover, part) != part).unwrap_or(false) {
         glow_step(hwnd, true);
     }
@@ -662,7 +669,10 @@ fn state(o: &Open) -> State {
     };
     State {
         refresh: boxes[0],
-        link_hot: o.hover == Some(Part::Link),
+        // (the Reference PC, 2027-01-01: underlined and in a dotted frame while held down, the pointer on
+        // it or not, and while it has the keyboard)
+        link_hot: o.hover == Some(Part::Link) || o.pressed == Some(Part::Link) || o.link_key,
+        link_focus: o.pressed == Some(Part::Link) || o.link_key,
         wifi_hot,
         auto: o.auto,
         auto_press: look(Part::AutoConnect),
@@ -759,6 +769,7 @@ pub unsafe extern "system" fn seven_network_proc(hwnd: HWND, msg: u32, wparam: W
             }
             return 0;
         }
+        WM_SETCURSOR if crate::tray_box::hand_on_link(hwnd, lparam, |x, y| matches!(part_at(x, y), Some(Part::Link | Part::TurnOn))) => return 1,
         WM_LBUTTONDOWN => {
             let (x, y) = point(lparam);
             mouse_down(hwnd, x, y);
@@ -798,6 +809,16 @@ pub unsafe extern "system" fn seven_network_proc(hwnd: HWND, msg: u32, wparam: W
         }
         WM_KEYDOWN if wparam as u16 == VK_ESCAPE => {
             close(true);
+            return 0;
+        }
+        WM_KEYDOWN if wparam as u16 == VK_TAB => {
+            with_open(|o| o.link_key = !o.link_key);
+            repaint(hwnd);
+            return 0;
+        }
+        WM_KEYDOWN if matches!(wparam as u16, VK_RETURN | VK_SPACE) && with_open(|o| o.link_key) == Some(true) => {
+            close(false);
+            window_list::launch(status::SHARING_CENTER);
             return 0;
         }
         WM_ACTIVATE if (wparam & 0xFFFF) as u32 == WA_INACTIVE => {
