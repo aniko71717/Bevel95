@@ -208,10 +208,10 @@ fn in_layout(o: &Open, x: i32, y: i32) -> (i32, i32) {
 /// Closes the box (if open; returns whether it was). With `give_back_focus`, the window that had
 /// the focus before gets it back (after Esc; not after a press elsewhere).
 pub fn close(give_back_focus: bool) -> bool {
-    forget_drag();
     let Some(open) = OPEN.with(|cell| cell.try_borrow_mut().ok().and_then(|mut o| o.take())) else {
         return false;
     };
+    crate::tray_drag::box_closed(open.hwnd);
     if open.hover.is_some() {
         crate::bar::box_hover(None);
     }
@@ -351,8 +351,7 @@ fn press(x: i32, y: i32, button: Button, at: POINT) {
         .unwrap_or(false)
     {
         close(false);
-        crate::properties_window::open_settings_on(bevel_core::properties::Page::OwnTaskbar);
-        crate::notify_window::open::<true>();
+        crate::seven_notify::open();
         return;
     }
     let Some(key) = key_at(x, y) else {
@@ -360,20 +359,7 @@ fn press(x: i32, y: i32, button: Button, at: POINT) {
     };
     crate::bar::box_press();
     with_open(|o| o.pressed = Some((key, button)));
-    // Windows 7 Basic, as before Aero came: its program hears of the press at once, and an icon
-    // held with the left button may be let go over the bar's notification area (`take_drag`).
-    if !crate::aero_only::icons_dragged(crate::bar::aero_now()) {
-        if crate::bar::own_picture(key).is_some() {
-            return;
-        }
-        if button == Button::Left {
-            DRAGGED.with(|d| d.set(Some(key)));
-        }
-        tray::mouse_down(key, button, at);
-        return;
-    }
-    // Under Aero, held with the left button it may be dragged (`tray_drag`): its program hears of
-    // the press only at the release.
+    // In either 7 style a left press may become a drag. Its program hears a click on release.
     if button == Button::Left
         && let Some((hwnd, (_, icons))) = with_open(|o| o.hwnd).zip(icons_on_screen())
         && let Some(&(_, icon)) = icons.iter().find(|(k, _)| *k == key)
@@ -390,40 +376,19 @@ fn press(x: i32, y: i32, button: Button, at: POINT) {
 /// A button came up at (x, y): if it went down on an icon and the pointer is still on that icon,
 /// its program hears of it (`tray::mouse_up`), as on the bar.
 fn release(x: i32, y: i32, button: Button, at: POINT) {
-    if button == Button::Left {
-        forget_drag();
-    }
     let Some((key, _)) = with_open(|o| o.pressed.take_if(|p| p.1 == button)).flatten() else {
         return;
     };
     if key_at(x, y) == Some(key) {
-        // A system icon hidden in another look can be in Basic's box too.
         if crate::bar::own_click(key, button) {
             close(false);
             return;
         }
-        if crate::aero_only::icons_dragged(crate::bar::aero_now()) && crate::tray_drag::take_held(key) {
+        if button == Button::Left && crate::tray_drag::take_held(key) {
             tray::mouse_down(key, button, at);
         }
         tray::mouse_up(key, button, at);
     }
-}
-
-thread_local! {
-    /// Windows 7 Basic: an icon of the box held with the left button (GitHub issue 13): let go over
-    /// the bar's notification area it is dragged out of the box onto the bar (`take_drag`).
-    static DRAGGED: std::cell::Cell<Option<Key>> = const { std::cell::Cell::new(None) };
-}
-
-/// The icon held in the box, if the left button that went down on it has not come up in the box
-/// (the bar asks at a release over it; the press on the bar forgets it).
-pub fn take_drag() -> Option<Key> {
-    DRAGGED.with(|d| d.take())
-}
-
-/// The press on the bar: an icon held in the box earlier is no longer being dragged.
-pub fn forget_drag() {
-    DRAGGED.with(|d| d.set(None));
 }
 
 fn mouse_move(hwnd: HWND, x: i32, y: i32) {
@@ -563,6 +528,10 @@ pub unsafe extern "system" fn box_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         WM_MOUSEMOVE => {
             // An icon dragged (it has the mouse then): nothing else.
             if crate::tray_drag::moved(cursor(), wparam & 1 != 0 /* MK_LBUTTON */) {
+                // Capture can fail without sending WM_CAPTURECHANGED.
+                if with_open(|o| o.pressed.take()).flatten().is_some() {
+                    repaint(hwnd);
+                }
                 return 0;
             }
             let (x, y) = point(lparam);
@@ -571,6 +540,10 @@ pub unsafe extern "system" fn box_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         }
         WM_CAPTURECHANGED => {
             crate::tray_drag::cancel();
+            // A release following a cancelled drag must never turn into a click.
+            if with_open(|o| o.pressed.take()).flatten().is_some() {
+                repaint(hwnd);
+            }
             return 0;
         }
         WM_MOUSELEAVE => {
@@ -702,24 +675,21 @@ mod tests {
         });
         let at = POINT { x: 860, y: 700 };
         let heard = || HEARD.with(|h| std::mem::take(&mut *h.borrow_mut()));
-        // Windows 7 Basic (no bar here: not Aero), as before Aero came. A click on the second icon:
-        // its number, the press at the press, then the release.
+        // Basic also waits to hear whether this is a click or a drag.
         super::press(second.x + 3, second.y + 3, Button::Left, at);
-        assert_eq!(heard(), [(CALLBACK, 2, WM_LBUTTONDOWN as LPARAM)]);
-        // Held: let go over the bar it would come out of the box (`take_drag`); let go in the box,
-        // not.
-        assert_eq!(super::DRAGGED.with(|d| d.get()), Some((hwnd as isize, 2)));
+        assert!(heard().is_empty());
+        assert!(!crate::tray_drag::release(at));
         super::release(second.x + 5, second.y + 5, Button::Left, at);
-        assert_eq!(heard(), [(CALLBACK, 2, WM_LBUTTONUP as LPARAM)]);
-        assert_eq!(super::take_drag(), None);
+        assert_eq!(heard(), [(CALLBACK, 2, WM_LBUTTONDOWN as LPARAM), (CALLBACK, 2, WM_LBUTTONUP as LPARAM)]);
         // The right button on the first.
         super::press(first.x, first.y, Button::Right, at);
         super::release(first.x, first.y, Button::Right, at);
         assert_eq!(heard(), [(CALLBACK, 1, WM_RBUTTONDOWN as LPARAM), (CALLBACK, 1, WM_RBUTTONUP as LPARAM)]);
-        // Pressed on the first, let go over the second: the press only.
+        // Pressed on the first, let go over the second: no half-click reaches either icon.
         super::press(first.x, first.y, Button::Left, at);
+        assert!(!crate::tray_drag::release(at));
         super::release(second.x, second.y, Button::Left, at);
-        assert_eq!(heard().len(), 1);
+        assert!(heard().is_empty());
         // On the face (the frame's corner): nothing.
         super::press(1, 1, Button::Left, at);
         super::release(1, 1, Button::Left, at);

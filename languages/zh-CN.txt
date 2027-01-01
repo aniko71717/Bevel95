@@ -352,3 +352,15 @@ Hide = 隐藏
 Show = 显示
 &Default Settings = 默认设置(&D)
 Icon = 图标
+
+# Windows 7 notification area
+Notification Area Icons = 通知区域图标
+Select which icons and notifications appear on the taskbar = 选择在任务栏上出现的图标和通知
+To view hidden icons at any time, click the arrow next to the notification area on the taskbar. Windows still controls notifications. = 要随时查看隐藏的图标，请单击任务栏上通知区域旁边的箭头。通知仍由 Windows 管理。
+Behaviors = 行为
+Show icon and notifications = 显示图标和通知
+Hide icon and notifications = 隐藏图标和通知
+Only show notifications = 仅显示通知
+Restore default icon behaviors = 还原默认图标行为
+Always show all icons and notifications on the taskbar = 始终在任务栏上显示所有图标和通知
+Power = 电源

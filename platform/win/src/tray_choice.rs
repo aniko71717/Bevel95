@@ -197,16 +197,29 @@ fn save(text: &str, writable: &mut bool) -> bool {
 
 /// Change all requested rows together, never just the ones that fit.
 pub fn set(changes: &[(Identity, String, Choice)]) -> bool {
-    change(changes, None)
+    change(changes, None, None)
+}
+
+/// Windows 7's master option is independent of the choices used by other looks.
+pub fn always_show() -> bool {
+    with_list(|(list, _)| list.always_show)
+}
+
+/// Commit the choices and Windows 7's master option in the same write.
+pub fn set_seven(changes: &[(Identity, String, Choice)], always: bool) -> bool {
+    change(changes, None, Some(always))
 }
 
 /// The bar and the window must agree even if the user dismisses a failed save.
-fn change(changes: &[(Identity, String, Choice)], order: Option<&[Identity]>) -> bool {
+fn change(changes: &[(Identity, String, Choice)], order: Option<&[Identity]>, always: Option<bool>) -> bool {
     let result = with_list(|(list, writable)| {
         let mut next = list.clone();
         next.set_many(changes);
         if let Some(order) = order {
             next.set_order(order);
+        }
+        if let Some(always) = always {
+            next.always_show = always;
         }
         let text = next.bounded_text()?;
         let saved = save(&text, writable);
@@ -226,18 +239,7 @@ fn change(changes: &[(Identity, String, Choice)], order: Option<&[Identity]>) ->
     saved
 }
 
-/// The icon with `key` (one of other programs, now present) set to `choice`: Windows 7 Basic's
-/// dragging between the bar and the box (GitHub issue 13), as before Aero came. Windows' volume icon
-/// is not among them.
-pub fn set_for_key(key: crate::tray::Key, choice: Choice) -> bool {
-    let Some(who) = crate::tray::shown().iter().find(|i| i.key() == key && !i.is_volume()).and_then(identity) else {
-        return false;
-    };
-    let name = name_of(&who.program);
-    set(&[(who, name, choice)])
-}
-
-/// Under Aero, an icon dragged in Windows 7's notification area (GitHub issue 13): the icon with `key` (one of
+/// An icon dragged in either Windows 7 style (GitHub issue 13): the icon with `key` (one of
 /// other programs, now present) set to `choice` if it went between the bar and the box, and the
 /// icons in `order` (the bar's, then the box's) remembered in that order. Windows' volume icon and
 /// Bevel95's own icons too, as Windows 7's system icons.
@@ -249,7 +251,7 @@ pub fn dragged(key: crate::tray::Key, choice: Option<Choice>, order: &[crate::tr
     };
     let order: Vec<Identity> = order.iter().filter_map(who_of).collect();
     let changes: Vec<(Identity, String, Choice)> = choice.map(|c| (who.clone(), name_of(&who.program), c)).into_iter().collect();
-    change(&changes, Some(&order))
+    change(&changes, Some(&order), None)
 }
 
 /// One row of a list of icons: its identity, picture, program's name, whether its program runs
@@ -431,9 +433,15 @@ mod tests {
         assert!(set(&[(who.clone(), "Test".into(), Choice::Hide)]));
         *LIST.lock().unwrap() = None;
         assert_eq!(choices().choice(&who), Choice::Hide, "read back from the file");
+        assert!(!always_show());
+        assert!(set_seven(&[(who.clone(), "Test".into(), Choice::Hide)], true));
+        *LIST.lock().unwrap() = None;
+        assert!(always_show());
+        assert_eq!(choices().choice(&who), Choice::Hide);
         // A batch too large for the next read keeps the previous list intact.
         let original = std::fs::read(&p).unwrap();
-        assert!(!set(&[(who.clone(), "x".repeat(MAX_FILE_BYTES as usize), Choice::Show)]));
+        assert!(!set_seven(&[(who.clone(), "x".repeat(MAX_FILE_BYTES as usize), Choice::Show)], false));
+        assert!(always_show());
         assert_eq!(std::fs::read(&p).unwrap(), original);
         assert_eq!(choices().choice(&who), Choice::Hide);
         // The mark alone is not enough. A broken row found at save time is kept, too.

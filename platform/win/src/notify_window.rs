@@ -157,6 +157,10 @@ pub fn open_for(owner: HWND) {
         return;
     };
     let rule = rule.unwrap_or(Rule::Classic);
+    if rule == Rule::Seven {
+        crate::seven_notify::open();
+        return;
+    }
     if let Some(hwnd) = kit::hwnd::<XpNotifyHost>().or_else(kit::hwnd::<NotifyHost>) {
         crate::util::come_forward(hwnd);
         return;
@@ -248,6 +252,7 @@ pub fn close() {
 
 /// The bar's look or size changed: the window, if open, closes (its words belong to the old style).
 pub fn look_changed() {
+    crate::seven_notify::close();
     if kit::hwnd::<NotifyHost>().is_some() || kit::hwnd::<XpNotifyHost>().is_some() {
         log("Notification Icons closed: the look or size changed");
         close();

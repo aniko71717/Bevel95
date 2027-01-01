@@ -353,3 +353,15 @@ Hide = הסתר
 Show = הצג
 &Default Settings = &הגדרות ברירת מחדל
 Icon = סמל
+
+# Windows 7 notification area
+Notification Area Icons = סמלי אזור ההודעות
+Select which icons and notifications appear on the taskbar = בחר אילו סמלים והודעות יופיעו בשורת המשימות
+To view hidden icons at any time, click the arrow next to the notification area on the taskbar. Windows still controls notifications. = כדי להציג סמלים מוסתרים בכל עת, לחץ על החץ לצד אזור ההודעות בשורת המשימות. Windows ממשיך לנהל את ההודעות.
+Behaviors = אופני פעולה
+Show icon and notifications = הצג סמל והודעות
+Hide icon and notifications = הסתר סמל והודעות
+Only show notifications = הצג הודעות בלבד
+Restore default icon behaviors = שחזר את אופני הפעולה של הסמלים לברירת המחדל
+Always show all icons and notifications on the taskbar = הצג תמיד את כל הסמלים וההודעות בשורת המשימות
+Power = צריכת חשמל

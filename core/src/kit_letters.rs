@@ -69,8 +69,14 @@ pub struct LetterOp {
     /// A small RGBA master to sample into the snapped box, rather than an already sized shell icon.
     sample_picture: bool,
     stock: Option<Stock>,
-    /// Computer's group headings: Segoe UI at a 15 px base (`group_title`), never made smaller.
-    group_title: bool,
+    /// The larger Segoe UI lines drawn from their own sheets.
+    heading: Option<Heading>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heading {
+    Group,
+    Panel,
 }
 
 /// What an edit field's line shows besides its letters, as its 1x painting knew it.
@@ -375,7 +381,7 @@ fn picture_op(fb: &Framebuffer, Rect { x, y, w, h }: Rect, big: &crate::fb::Icon
         access_key: None,
         sample_picture,
         stock,
-        group_title: false,
+        heading: None,
     };
     NOTED.with(|n| {
         if let Some(list) = n.borrow_mut().as_mut() {
@@ -426,11 +432,20 @@ pub(crate) fn underline_last(key: usize) {
 
 /// Computer group names use a 15 px base, independent of ordinary labels.
 pub(crate) fn group_title(fb: &mut Framebuffer, x: i32, y: i32, text: &str, color: u32) {
+    heading(fb, x, y, text, color, Heading::Group);
+}
+
+/// A Control Panel heading may contain letters outside Computer's small alphabet.
+pub(crate) fn panel_title(fb: &mut Framebuffer, x: i32, y: i32, text: &str, color: u32) {
+    heading(fb, x, y, text, color, Heading::Panel);
+}
+
+fn heading(fb: &mut Framebuffer, x: i32, y: i32, text: &str, color: u32, kind: Heading) {
     let font = crate::text::segoe(15, false);
     if note_line(fb, font, x, y, text, color, 0, false, None) {
         NOTED.with(|ops| {
             if let Some(op) = ops.borrow_mut().as_mut().and_then(|v| v.last_mut()) {
-                op.group_title = true;
+                op.heading = Some(kind);
             }
         });
     } else {
@@ -500,7 +515,7 @@ fn note_line(fb: &Framebuffer, font: &Font, x: i32, y: i32, text: &str, color: u
         access_key: None,
         sample_picture: false,
         stock: None,
-        group_title: false,
+        heading: None,
     };
     NOTED.with(|n| {
         if let Some(list) = n.borrow_mut().as_mut() {
@@ -550,7 +565,7 @@ pub(crate) fn note_field(fb: &Framebuffer, font: &Font, x: i32, y: i32, text: &s
         access_key: None,
         sample_picture: false,
         stock: None,
-        group_title: false,
+        heading: None,
     };
     NOTED.with(|n| {
         if let Some(list) = n.borrow_mut().as_mut() {
@@ -662,7 +677,7 @@ fn note_focus_as(fb: &Framebuffer, r: Rect, xor: u32, dots: Option<(u32, bool)>)
         access_key: None,
         sample_picture: false,
         stock: None,
-        group_title: false,
+        heading: None,
     };
     NOTED.with(|n| {
         if let Some(list) = n.borrow_mut().as_mut() {
@@ -771,9 +786,14 @@ fn op_sheet(op: &LetterOp, scale: Scale) -> &'static Font {
     if op.tahoma {
         return crate::text::dialog_sheet(scale, op.bold, op.vista);
     }
-    if op.group_title {
-        let px = (15 * scale.quarters().min(16) + 2) / 4;
-        return crate::text::segoe_search_heading(px);
+    if let Some(kind) = op.heading {
+        let quarters = scale.quarters().min(16);
+        return match kind {
+            Heading::Group => crate::text::segoe_search_heading((15 * quarters + 2) / 4),
+            // The 89-character sheets omit even the 'f' in "notifications".
+            // Use the nearest complete sheet (3 px steps, through 48 px).
+            Heading::Panel => crate::text::segoe(((15 * quarters + 6) / 12 * 3).min(48), false),
+        };
     }
     sheet(scale, op.bold, op.italic).0
 }

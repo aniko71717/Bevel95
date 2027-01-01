@@ -5,6 +5,7 @@
 //! (`tray_choice::Choices::set_order`).
 
 use crate::fb::{Framebuffer, Rect};
+use crate::tray_choice::Choice;
 
 /// Where an icon is or lands: on the bar, or in the box of hidden icons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,14 +64,41 @@ pub fn moved<T: Clone + PartialEq>(bar: &[T], boxed: &[T], icon: &T, to: Landing
     (bar, boxed)
 }
 
+/// Changing rows changes visibility. Reordering within a row keeps the previous choice.
+/// System icons start on the bar, other programs in the box.
+pub fn choice_after_drop(from: Place, to: Place, system: bool) -> Option<Choice> {
+    if from == to {
+        return None;
+    }
+    Some(match (to, system) {
+        (Place::Bar, false) => Choice::Show,
+        (Place::Box, true) => Choice::Hide,
+        _ => Choice::Default,
+    })
+}
+
 /// How far the pointer goes from the press, sideways or up and down, before the icon is dragged:
 /// more than this whatever the scale (measured 2026-12-10 on Windows 7: 4 pixels did not, 5 did,
 /// from the bar and the box alike, at 100% and at 125%).
 pub const THRESHOLD: i32 = 4;
 
+/// The picture stays above and to the left of the pointer at every size.
+pub fn ghost_at(x: i32, y: i32, w: i32, h: i32) -> Rect {
+    Rect::new(x - w, y - h, w, h)
+}
+
 /// The dragged icon's picture follows the pointer at half its strength, its bottom right corner
 /// at the pointer's point (measured: 50%, the picture from the pointer less its size).
 pub const GHOST_ALPHA: u8 = 128;
+
+/// When the last icon is in the box there is no picture to place the bar's mark against.
+/// Use the arrow's right edge, where a first cell would start (inferred from the 100% bar).
+pub fn drop_mark(to: Landing, icons: &[Rect], well: Rect, arrow: Option<Rect>) -> Option<Rect> {
+    if icons.is_empty() && to.place == Place::Bar {
+        return Some(Rect::new(arrow?.right() - 3, well.y + 2, 6, well.h - 2));
+    }
+    mark(icons, to.index, to.place, well)
+}
 
 /// Where the insertion mark shows for a landing at `index` among `icons` (pictures on the screen,
 /// the dragged one left out, all the scale's size): an I-beam 6 pixels wide whatever the scale,
@@ -78,15 +106,23 @@ pub const GHOST_ALPHA: u8 = 128;
 /// the gap's middle, the cell's height; on the bar 4 pixels after the icon, from the well's second
 /// row (`well`) to its last. Measured 2026-12-10 on Windows 7 at 100% and 125%.
 pub fn mark(icons: &[Rect], index: usize, place: Place, well: Rect) -> Option<Rect> {
-    let side = icons.first()?.w;
-    let into = if place == Place::Bar { 4 } else { gap(place, side) / 2 };
-    let stem = match index.checked_sub(1).and_then(|i| icons.get(i)) {
-        Some(before) => before.right() + into,
-        None => icons.first()?.x - gap(place, side) + into,
-    };
+    let index = index.min(icons.len());
     let r = icons.get(index).or(icons.last())?;
+    let side = r.w;
+    let into = if place == Place::Bar { 4 } else { gap(place, side) / 2 };
+    // At a line break put the mark before the next icon, not a full row to its right.
+    let stem = match index.checked_sub(1).and_then(|i| icons.get(i)) {
+        Some(before) if before.y == r.y => before.right() + into,
+        _ => r.x - gap(place, side) + into,
+    };
     let (top, h) = if place == Place::Bar { (well.y + 2, well.h - 2) } else { (r.y - side / 2, 2 * side) };
     Some(Rect::new(stem - 2, top, 6, h))
+}
+
+/// Windows 7 Basic uses solid black on both surfaces. Only the glass bar lets its colour
+/// through the mark. That tint is fitted to one glass colour (1D4673 lit to 255B95).
+pub fn mark_ink(place: Place, aero: bool) -> (u32, u8) {
+    if aero && place == Place::Bar { (0xFF3D_9AFB, 64) } else { (0xFF00_0000, 255) }
 }
 
 /// Paints the I-beam over the whole of `fb` (the mark's size) in `color`: its first and last
@@ -155,6 +191,65 @@ mod tests {
         paint_mark(&mut fb, 1);
         let row = |y: i32| (0..6).map(|x| fb.pixels[(y * 6 + x) as usize]).collect::<Vec<_>>();
         assert_eq!([row(0), row(1), row(5), row(30), row(31)], [vec![1; 6], vec![0, 1, 1, 1, 1, 0], vec![0, 0, 1, 1, 0, 0], vec![0, 1, 1, 1, 1, 0], vec![1; 6]]);
+    }
+
+    #[test]
+    fn the_first_icon_back_has_a_mark_beside_the_arrow() {
+        let well = Rect::new(900, 728, 110, 40);
+        let arrow = Some(Rect::new(900, 728, 24, 40));
+        let to = landing(927, 748, well, arrow, &[], None).unwrap();
+        assert_eq!(to, Landing { place: Place::Bar, index: 0 });
+        assert_eq!(drop_mark(to, &[], well, arrow), Some(Rect::new(921, 730, 6, 38)));
+        let over_arrow = landing(912, 748, well, arrow, &[], None).unwrap();
+        assert_eq!(drop_mark(over_arrow, &[], well, arrow), None);
+    }
+
+    #[test]
+    fn seven_basic_drag_marks_follow_the_reference_at_100_percent() {
+        let well = Rect::new(860, 728, 164, 40);
+        let volume = [Rect::new(915, 741, 16, 16)];
+        let panel = [Rect::new(865, 653, 16, 16)];
+        for (place, icons, x, y, expected) in [
+            (Place::Bar, &volume, 926, 748, Rect::new(909, 730, 6, 38)),
+            (Place::Bar, &volume, 943, 748, Rect::new(933, 730, 6, 38)),
+            (Place::Box, &panel, 876, 664, Rect::new(855, 645, 6, 32)),
+            (Place::Box, &panel, 894, 662, Rect::new(887, 645, 6, 32)),
+        ] {
+            let at = insertion(icons, place, x, y);
+            assert_eq!(mark(icons, at, place, well), Some(expected));
+            assert_eq!(mark_ink(place, false), (0xFF00_0000, 255));
+        }
+        assert_eq!(ghost_at(894, 662, 16, 16), Rect::new(878, 646, 16, 16));
+        assert_eq!(GHOST_ALPHA, 128);
+    }
+
+    #[test]
+    fn a_drag_only_changes_visibility_when_it_changes_rows() {
+        use Place::{Bar, Box};
+        for system in [true, false] {
+            for place in [Bar, Box] {
+                assert_eq!(choice_after_drop(place, place, system), None);
+            }
+        }
+        assert_eq!(choice_after_drop(Bar, Box, true), Some(Choice::Hide));
+        assert_eq!(choice_after_drop(Box, Bar, true), Some(Choice::Default));
+        assert_eq!(choice_after_drop(Bar, Box, false), Some(Choice::Default));
+        assert_eq!(choice_after_drop(Box, Bar, false), Some(Choice::Show));
+    }
+
+    #[test]
+    fn at_a_line_break_the_mark_belongs_to_the_row_it_is_on() {
+        for side in [16, 24, 32] {
+            let row = |col: i32, line: i32| Rect::new(100 + 2 * side * col, 80 + 2 * side * line, side, side);
+            let grid = [row(0, 0), row(1, 0), row(0, 1)];
+            let well = Rect::new(0, 200, 320, 40);
+            let first = grid[2];
+            let at = insertion(&grid, Place::Box, first.x, first.y);
+            assert_eq!(at, 2);
+            assert_eq!(mark(&grid, at, Place::Box, well), Some(Rect::new(first.x - side / 2 - 2, first.y - side / 2, 6, 2 * side)));
+            assert_eq!(mark(&grid, usize::MAX, Place::Box, well), mark(&grid, 3, Place::Box, well));
+            assert_eq!(ghost_at(-18, 54, side, side), Rect::new(-18 - side, 54 - side, side, side));
+        }
     }
 
     #[test]

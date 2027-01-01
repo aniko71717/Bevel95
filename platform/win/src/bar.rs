@@ -3259,11 +3259,10 @@ fn show_tip(bar: HWND) {
 fn press_tray(bar: HWND, key: tray::Key, button: tray::Button) {
     hide_tip(bar);
     with_app(|app| app.tray_pressed = Some((key, button)));
-    // Under Aero another program's icon held with the left button may be dragged (`tray_drag`,
-    // GitHub issue 13); its program hears of the press only at the release. Under Basic, as main:
-    // at the press.
+    // tray_on_screen returns a row for Windows 7 alone. Basic and Aero both allow a
+    // left press to become a drag. The program hears a click only on release.
     let mut held = false;
-    if crate::aero_only::press_heard(aero_now(), button == tray::Button::Left) == crate::aero_only::PressHeard::AtRelease
+    if button == tray::Button::Left
         && let Some(icon) = tray_on_screen().and_then(|(_, _, row)| row.into_iter().find(|(k, _)| *k == key))
     {
         crate::tray_drag::press(bar, key, bevel_core::seven::tray_drag::Place::Bar, cursor(), icon.1);
@@ -3287,24 +3286,13 @@ fn release_tray(bar: HWND, button: tray::Button, x: i32, y: i32) -> bool {
     let Some((key, _)) = with_app(|app| app.tray_pressed.take_if(|p| p.1 == button)).flatten() else {
         return false;
     };
-    // Windows 7 Basic, as before Aero came: another program's icon dragged from the bar onto the
-    // arrow goes into the box (GitHub issue 13, Windows 7's own way): kept as unticking it in 7's
-    // list keeps it (the look's rule, so not hidden in the other looks); its program hears no
-    // release. (Under Aero `tray_drag` has the drag.)
-    let basic = with_app(|app| app.bar_style == theme::BarStyle::Seven && !app.aero_glass()).unwrap_or(false);
-    if basic && button == tray::Button::Left && key != NETWORK_KEY && key != POWER_KEY && on_tray_arrow(x, y) {
-        if crate::tray_choice::set_for_key(key, bevel_core::tray_choice::Rule::Seven.choice_for(false)) {
-            log("notification area: an icon was dragged into the box");
-        }
-        return true;
-    }
     if tray_icon_at(x, y) == Some(key) {
         if tray::is_volume(key) {
             speaker_click(bar, button);
         } else if key == NETWORK_KEY || key == POWER_KEY {
             status_click(bar, key, button);
         } else {
-            if crate::tray_drag::take_held(key) {
+            if button == tray::Button::Left && crate::tray_drag::take_held(key) {
                 tray::mouse_down(key, button, cursor());
             }
             tray::mouse_up(key, button, cursor());
@@ -5782,7 +5770,6 @@ fn paint_bar(bar: HWND) {
         use bevel_core::notify_icons::area;
         use bevel_core::tray_choice::{Rule, XP_INACTIVE_AFTER_MS};
         let seven = app.bar_style == theme::BarStyle::Seven;
-        let dragged_way = seven && crate::aero_only::icons_dragged(app.aero_glass());
         let xp_style = matches!(app.bar_style, theme::BarStyle::Xp | theme::BarStyle::Vista);
         let rule = app.tray_rule().unwrap_or(Rule::Classic);
         let now = Instant::now();
@@ -5790,11 +5777,11 @@ fn paint_bar(bar: HWND) {
         let mut wake: Option<Instant> = None;
         let items: Vec<_> = all_keys.iter().enumerate().map(|(i, &key)| {
             let (choice, system, order) = if let Some(icon) = i.checked_sub(own.len()).map(|k| &icons[k]) {
-                let order = if dragged_way { crate::tray_choice::order_of(icon) } else { None };
+                let order = if seven { crate::tray_choice::order_of(icon) } else { None };
                 (crate::tray_choice::choice_of(icon), icon.is_volume(), order)
             } else {
                 let (choice, order) = crate::tray_choice::own_choice(key);
-                (Some(choice), true, order.filter(|_| dragged_way))
+                (Some(choice), true, order.filter(|_| seven))
             };
             let mut item = area::Item { choice, system, inactive: false, order };
             if xp_style && !item.hidden(rule) && (area::Item { inactive: true, ..item }).hidden(rule) {
@@ -5812,7 +5799,7 @@ fn paint_bar(bar: HWND) {
             }
             item
         }).collect();
-        let (mut on_bar, mut hidden) = area::places(&items, rule, false);
+        let (mut on_bar, mut hidden) = area::places(&items, rule, seven && crate::tray_choice::always_show());
         app.tray_hidden_by_rule.clear();
         app.tray_hidden_by_rule.extend(hidden.iter().map(|&i| all_keys[i]));
         if hidden.len() != app.tray_hidden_count {
@@ -6616,8 +6603,7 @@ fn run_command(bar: HWND, code: usize, shift: bool) {
         // As the 7 box's "Customize..." line.
         BarCommand::CustomizeIcons => {
             if with_app(|app| app.seven_style()).unwrap_or(false) {
-                properties_window::open_settings_on(bevel_core::properties::Page::OwnTaskbar);
-                crate::notify_window::open::<true>();
+                crate::seven_notify::open();
             } else {
                 crate::notify_window::open_for(std::ptr::null_mut());
             }
@@ -7571,7 +7557,6 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
             forget_tray_press();
             crate::preview::close();
             crate::tray_drag::cancel();
-            crate::tray_box::forget_drag();
             set_pointer_down(bar, true);
             // The window in front at the press, read before anything closes (closing Quick
             // Search, a flyout, a menu or the volume control hands the front to the program under
@@ -7747,6 +7732,8 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_MOUSEMOVE => {
             // A notification icon dragged (the bar has the mouse then): nothing else.
             if crate::tray_drag::moved(cursor(), wparam & 1 != 0 /* MK_LBUTTON */) {
+                // Past the threshold, even failed mouse capture cannot become a click.
+                forget_tray_press();
                 return 0;
             }
             // The pointer reached an auto-hidden bar's strip: up it comes.
@@ -7820,22 +7807,6 @@ unsafe extern "system" fn bar_proc(bar: HWND, msg: u32, wparam: WPARAM, lparam: 
             if crate::tray_drag::release(cursor()) {
                 forget_tray_press();
                 return 0;
-            }
-            // Windows 7 Basic, as before Aero came: an icon held in the box and let go over the
-            // notification area comes out of the box onto the bar (GitHub issue 13): kept as "show".
-            if let Some(key) = crate::tray_box::take_drag() {
-                let over_well = with_app(|app| {
-                    let (ox, oy) = (app.bar_scale().old(x), app.bar_scale().old(y));
-                    app.bar_style == theme::BarStyle::Seven && app.layout.as_ref().is_some_and(|l| l.well.contains(ox, oy))
-                })
-                .unwrap_or(false);
-                if over_well {
-                    crate::tray_box::close(false);
-                    if crate::tray_choice::set_for_key(key, bevel_core::tray_choice::Choice::Show) {
-                        log("notification area: an icon was dragged out of the box onto the bar");
-                    }
-                    return 0;
-                }
             }
             // A slot of Windows 7's bar let go after a drag: in another place, nothing is clicked
             // or started; back in its own, the release goes on as a click (as brief 90's buttons).

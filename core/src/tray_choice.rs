@@ -201,6 +201,8 @@ pub struct Choices {
     entries: Vec<Entry>,
     index: HashMap<String, HashMap<IconId, usize>>,
     order: Vec<Identity>,
+    /// Windows 7's master tick overrides the display, never any individual choice.
+    pub always_show: bool,
 }
 
 /// A GUID in its usual written form (as `tray::guid_text`).
@@ -262,6 +264,10 @@ impl Choices {
         let mut list = Choices::default();
         let mut ordered = HashSet::new();
         for line in lines.filter(|line| !line.trim().is_empty()) {
+            if line == "seven\tall" {
+                list.always_show = true;
+                continue;
+            }
             let mut f = line.split('\t');
             let (word, id, program) = (f.next()?, f.next()?, f.next()?);
             let name = f.next().unwrap_or("");
@@ -346,6 +352,9 @@ impl Choices {
     /// The file's text.
     pub fn text(&self) -> String {
         let mut out = format!("{HEADER}\n");
+        if self.always_show {
+            out.push_str("seven\tall\n");
+        }
         for e in self.entries.iter().filter(|e| e.choice != Choice::Default) {
             let id = id_text(e.who.id);
             out.push_str(&format!("{}\t{id}\t{}\t{}\n", e.choice.word(), clean(&e.who.program), clean(&e.name)));
@@ -693,6 +702,23 @@ mod tests {
         let mut c = Choices::default();
         c.set(&all[0], &"x".repeat(MAX_FILE_BYTES as usize), Choice::Hide);
         assert!(c.bounded_text().is_none() && Choices::parse(&c.text()).is_none());
+    }
+
+    #[test]
+    fn sevens_master_tick_survives_a_restart_without_changing_choices_or_order() {
+        let who = Identity::new(r"D:\Home\Chat.exe", [0; 16], 9);
+        let mut c = Choices::default();
+        c.set(&who, "Chat", Choice::Hide);
+        c.set_order(std::slice::from_ref(&who));
+        let before = c.text();
+        assert!(!Choices::parse(&before).unwrap().always_show);
+        c.always_show = true;
+        let mut back = Choices::parse(&c.text()).unwrap();
+        assert!(back.always_show);
+        assert_eq!(back.choice(&who), Choice::Hide);
+        assert_eq!(back.order_of(who.key(), who.id), Some(0));
+        back.always_show = false;
+        assert_eq!(back.text(), before);
     }
 
     #[test]

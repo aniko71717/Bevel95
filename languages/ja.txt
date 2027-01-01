@@ -353,3 +353,15 @@ Hide = 非表示
 Show = 表示
 &Default Settings = 既定の設定(&D)
 Icon = アイコン
+
+# Windows 7 notification area
+Notification Area Icons = 通知領域アイコン
+Select which icons and notifications appear on the taskbar = タスク バーに表示するアイコンと通知の選択
+To view hidden icons at any time, click the arrow next to the notification area on the taskbar. Windows still controls notifications. = 隠れているアイコンを表示するには、タスク バーの通知領域の横にある矢印をクリックします。通知は引き続き Windows が管理します。
+Behaviors = 動作
+Show icon and notifications = アイコンと通知を表示
+Hide icon and notifications = アイコンと通知を非表示
+Only show notifications = 通知のみを表示
+Restore default icon behaviors = アイコンの既定の動作を復元
+Always show all icons and notifications on the taskbar = 常にすべてのアイコンと通知をタスク バーに表示する
+Power = 電源

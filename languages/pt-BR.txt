@@ -353,3 +353,15 @@ Hide = Ocultar
 Show = Mostrar
 &Default Settings = Configurações &padrão
 Icon = Ícone
+
+# Windows 7 notification area
+Notification Area Icons = Ícones da Área de Notificação
+Select which icons and notifications appear on the taskbar = Selecione os ícones e as notificações que aparecem na barra de tarefas
+To view hidden icons at any time, click the arrow next to the notification area on the taskbar. Windows still controls notifications. = Para ver os ícones ocultos a qualquer momento, clique na seta ao lado da área de notificação na barra de tarefas. O Windows continua controlando as notificações.
+Behaviors = Comportamentos
+Show icon and notifications = Mostrar ícone e notificações
+Hide icon and notifications = Ocultar ícone e notificações
+Only show notifications = Mostrar somente notificações
+Restore default icon behaviors = Restaurar comportamentos padrão dos ícones
+Always show all icons and notifications on the taskbar = Sempre mostrar todos os ícones e notificações na barra de tarefas
+Power = Energia

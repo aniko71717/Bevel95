@@ -83,6 +83,7 @@ mod remove_window;
 mod setup_close;
 mod account_picture;
 mod seven_network;
+mod seven_notify;
 mod seven_datetime_window;
 mod seven_shut_down;
 mod seven_taskbar_window;

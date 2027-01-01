@@ -7,7 +7,7 @@
 //! 7's words, as each look has its own since 2026-12-23) and the volume flyout (`seven_volume_flyout`:
 //! Windows 7 Basic showed the same flyout with a plain frame; the person, 2026-12-16, "never another
 //! look's dress") and a pinned program's start lighting its button (`bar::light_seven_start`: Windows
-//! 7 Basic had it; the person, 2026-12-31). Each decision is kept apart so that the tests can show it falls back to main's
+//! 7 Basic had it; the person, 2026-12-31). Both styles drag notification icons. Each decision is kept apart so that the tests can show it falls back to main's
 //! under Basic; every caller passes `aero` as `App::aero_glass()` gives it, never `seven_aero` alone.
 
 use bevel_core::paint::PointerPart;
@@ -97,30 +97,6 @@ pub fn seven_volume_flyout(seven: bool) -> bool {
 /// 7's slots, the order as main made it.
 pub fn slots_dragged(aero: bool) -> bool {
     aero
-}
-
-/// Notification icons dragged into another order or into and out of the box by Windows 7's own way
-/// (`tray_drag`), the order kept, Bevel95's own icons and Windows' volume icon going into the box
-/// only when dragged there: under Aero. Basic keeps main's way (an icon let go on the arrow goes into
-/// the box, one let go out of the box onto the bar comes out; no order; Bevel95's icons always
-/// shown).
-pub fn icons_dragged(aero: bool) -> bool {
-    aero
-}
-
-/// When another program hears of a left press on its notification icon.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PressHeard {
-    /// At the press (main's).
-    AtPress,
-    /// Only at the release: the press could have become a drag (`tray_drag`).
-    AtRelease,
-}
-
-/// A press with the left button (`left`) on another program's notification icon: under Aero told at
-/// the release (it may be dragged); under Basic, and for the other buttons, at the press, as main.
-pub fn press_heard(aero: bool, left: bool) -> PressHeard {
-    if aero && left { PressHeard::AtRelease } else { PressHeard::AtPress }
 }
 
 /// Programs' progress and Aero's flash drawn on their buttons, the stand-in tray pointing their
@@ -259,16 +235,10 @@ mod tests {
         }
     }
 
-    /// Under Basic no slot is dragged nor reordered, icons move only main's way, a press on another
-    /// program's icon is heard at the press, no progress is drawn and the box's cells never light.
+    /// Basic leaves program slots alone, shows no progress and does not light the box's cells.
     #[test]
-    fn basic_drags_presses_progress_and_box_are_mains() {
+    fn basic_slots_progress_and_box_are_mains() {
         assert!(!slots_dragged(false) && slots_dragged(true));
-        assert!(!icons_dragged(false) && icons_dragged(true));
-        assert_eq!(press_heard(false, true), PressHeard::AtPress);
-        assert_eq!(press_heard(false, false), PressHeard::AtPress);
-        assert_eq!(press_heard(true, true), PressHeard::AtRelease);
-        assert_eq!(press_heard(true, false), PressHeard::AtPress);
         assert!(!progress_drawn(false) && progress_drawn(true));
         assert!(!box_cells_lit(false) && box_cells_lit(true));
     }

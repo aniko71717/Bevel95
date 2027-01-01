@@ -21,7 +21,7 @@
 //! DWM's frame and shadow (`flyout`), its window 8, 10, 12, 14, 16 rows above the bar (`aero_gap`).
 //! Both centred on the arrow's picture. Windows 7 Basic's box keeps the sizes it had before those
 //! measures (100%'s margins 15, 18, 7, 7, band 43, link at 17, 17, scaled at the others), which
-//! agree with Aero's at 100% for two icons; only the Aero box follows the measures above.
+//! agree with Aero's at 100% for one and two icons; only the Aero box follows the measures above.
 //!
 //! Under the pointer an icon's whole cell has the box the bar's icons have (TrayNotify::Toolbar,
 //! picture 1061, fading in and out in four steps; pressed, its pressed state): measured exact on
@@ -126,7 +126,8 @@ pub fn layout(dpi: Dpi, n: usize, aero: bool) -> BoxLayout {
     } else {
         let (l, r) = (15, 18);
         let grid = l + cells_w + r;
-        let face = if translated { grid.max(link_width + 31) } else { grid };
+        // At 100% one hidden icon has the same 99-pixel window as two (Basic, 2026-12-31).
+        let face = grid.max(link_width + 31);
         let ink_x = if translated { (face - link_width) / 2 + 2 } else { LINK_X };
         (1, face, 1 + l + (face - grid) / 2, (7, 7), BAND_H, (ink_x, LINK_Y))
     };
@@ -277,7 +278,10 @@ mod tests {
             assert_eq!((l.width - 2 * e, l.height - 2 * e), (w, h), "{dpi:?}, {n} icons");
         }
         // One icon: one cell; five: three columns, two rows.
-        assert_eq!((layout(Dpi::P100, 1, false).width, layout(Dpi::P100, 1, false).columns), (67, 1));
+        let one = layout(Dpi::P100, 1, false);
+        assert_eq!((one.width, one.height, one.columns), (99, 91, 1));
+        assert_eq!(one.icons[0], Rect::new(40, 16, 16, 16));
+        assert_eq!(place(874, 728, one.width, one.height, Rect::new(0, 0, 1024, 768)), (825, 637));
         let five = layout(Dpi::P100, 5, false);
         assert_eq!((five.columns, five.rows, five.height), (3, 2, 1 + 7 + 64 + 7 + 43 + 1));
         assert_eq!(five.icons[3], Rect::new(24, 16 + 32, 16, 16));

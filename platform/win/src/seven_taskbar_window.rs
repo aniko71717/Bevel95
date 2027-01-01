@@ -34,11 +34,7 @@ impl Hosted for SevenTaskbarHost {
             }
             Part::Apply => apply(),
             Part::Cancel | Part::Close => close(),
-            // (as the bar's Customize Icons command: Bevel95 Settings' Taskbar page, then its window)
-            Part::Customize => {
-                crate::properties_window::open_settings_on(bevel_core::properties::Page::OwnTaskbar);
-                crate::notify_window::open::<true>();
-            }
+            Part::Customize => crate::seven_notify::open(),
             Part::Link => crate::window_list::launch("https://support.microsoft.com/windows"),
             _ => {}
         }

@@ -353,3 +353,15 @@ Hide = Ukryj
 Show = Pokaż
 &Default Settings = Ustawienia &domyślne
 Icon = Ikona
+
+# Windows 7 notification area
+Notification Area Icons = Ikony obszaru powiadomień
+Select which icons and notifications appear on the taskbar = Wybierz ikony i powiadomienia wyświetlane na pasku zadań
+To view hidden icons at any time, click the arrow next to the notification area on the taskbar. Windows still controls notifications. = Aby wyświetlić ukryte ikony, kliknij strzałkę obok obszaru powiadomień na pasku zadań. Powiadomieniami nadal zarządza system Windows.
+Behaviors = Zachowania
+Show icon and notifications = Pokaż ikonę i powiadomienia
+Hide icon and notifications = Ukryj ikonę i powiadomienia
+Only show notifications = Pokaż tylko powiadomienia
+Restore default icon behaviors = Przywróć domyślne zachowania ikon
+Always show all icons and notifications on the taskbar = Zawsze pokazuj wszystkie ikony i powiadomienia na pasku zadań
+Power = Zasilanie

@@ -3785,6 +3785,21 @@ fn xp_scenes() -> Vec<Scene> {    use bevel_core::paint::PointerPart;
     // its 100% layout times the size; Aero over the made-up backdrop, Basic on its opaque body.
     use bevel_core::seven4::bar::Letters;
     let section = "Windows 7 (bar style)";
+    for (q, label) in [(4, "1"), (6, "1-5"), (8, "2")] {
+        scenes.push(Scene {
+            section,
+            name: format!("win7-notification-area-icons-basic-{label}"),
+            caption: "Windows 7's Notification Area Icons, Basic, with all three choices shown and the global override clear",
+            image: seven_form_scene(seven_notify_window(true, false), q),
+        });
+        scenes.push(Scene {
+            section,
+            name: format!("win7-notification-area-icons-aero-open-{label}"),
+            caption: "Windows 7's Notification Area Icons, Aero, with the first list open over the following row",
+            image: seven_form_scene(seven_notify_window(false, true), q),
+        });
+    }
+
     for (q, label) in [(5, "1-25"), (6, "1-5"), (8, "2"), (12, "3"), (16, "4")] {
         scenes.push(Scene {
             section,
@@ -3947,6 +3962,16 @@ fn xp_scenes() -> Vec<Scene> {    use bevel_core::paint::PointerPart;
     }
     scenes.push(Scene { section: vsection, name: "vista-hd-orb-2".into(), caption: "The Vista orb at 2: resting, under the pointer, held, the menu open; each the cap above the bar and the bar's part from one sample", image: vista_orb_scene(8) });
     scenes.push(Scene { section: vsection, name: "vista-hd-list-2".into(), caption: "Vista's group list at 2 from its masters: the dark face, the second entry under the pointer, the windows' pictures (the first given large), white names", image: vista_list_scene(8) });
+    for (q, label) in [(4, "1"), (6, "1-5"), (8, "2")] {
+        for (aero, style) in [(false, "basic"), (true, "aero")] {
+            scenes.push(Scene {
+                section,
+                name: format!("win7-tray-drag-{style}-{label}"),
+                caption: "Windows 7: a notification icon being dragged from the bar into the box, the insertion mark behind its copy",
+                image: seven_drag_scene(q, aero),
+            });
+        }
+    }
     // 2026-12-15, stage 5: DWM's frame from the new material, the box of hidden icons, the Jump
     // List and Aero Peek's sheets drawn sharp at the size.
     for (q, label) in [(6, "1-5"), (8, "2"), (16, "4")] {
@@ -5038,18 +5063,66 @@ fn hd_glass(x: i32, y: i32, w: i32, h: i32) -> Framebuffer {
 /// 7's box of three hidden icons at Bevel95's size `quarters` from its masters, with Aero (on the
 /// made-up backdrop's glass) or Basic, the middle cell under the pointer.
 fn seven_hd_box_scene(quarters: i32, aero: bool) -> Framebuffer {
+    seven_box_picture(quarters, aero, true)
+}
+
+/// The tray box at its own size, or enlarged from its masters. No hot cell during a drag.
+fn seven_box_picture(quarters: i32, aero: bool, hover: bool) -> Framebuffer {
     use bevel_core::seven::{Dpi, Press, overflow};
     let scale = Scale::from_quarters(quarters);
-    let l = overflow::layout(Dpi::P100, 3, aero);
+    let l = overflow::layout(Dpi::P100, if hover || aero { 3 } else { 1 }, aero);
     let icons = [Some(icon(&COMPUTER, 4)), Some(icon(&FOLDER, 1)), Some(icon(&MAIL, 1))];
-    let boxes = if aero { vec![(Press::Normal, 0), (Press::Hot, 255), (Press::Normal, 0)] } else { vec![(Press::Normal, 0); 3] };
+    let boxes = if aero && hover { vec![(Press::Normal, 0), (Press::Hot, 255), (Press::Normal, 0)] } else { vec![(Press::Normal, 0); 3] };
     let (x1, y1) = (60, 40);
     let glass = hd_glass(x1, y1, l.width, l.height);
+    if quarters == 4 {
+        use bevel_core::seven::flyout::SHADOW;
+        let [left, top, right, bottom] = if aero { SHADOW } else { [0; 4] };
+        let paint = |colour| {
+            let mut fb = Framebuffer::new(l.width + left + right, l.height + top + bottom, colour);
+            if aero {
+                overflow::paint_aero(&mut fb, Dpi::P100, &l, &glass, (x1, y1), (1280, 1024), &icons, &boxes);
+            } else {
+                overflow::paint(&mut fb, &l, &icons, &boxes);
+            }
+            fb
+        };
+        let black = paint(rgb(0));
+        let shares = bevel_core::fb::coverage(&black, &paint(rgb(0xFFFFFF)));
+        return hd_over_backdrop(&black, &shares, scale, (x1 - left, y1 - top), (x1 + l.width + 40, y1 + l.height + 40));
+    }
     let behind = aero.then(|| bevel_core::seven4::frame::Behind { glass: &glass, at: (scale.len(x1), scale.len(y1)), screen: (scale.len(1280), scale.len(1024)) });
     let (pic, shares) = bevel_core::seven4::flyout::tray_box(&l, scale, bevel_core::seven4::bar::Letters::Smooth, &icons, &boxes, behind);
     let [sl, st, ..] = bevel_core::seven4::frame::shadow(scale);
     let at = if aero { (scale.len(x1) - sl, scale.len(y1) - st) } else { (scale.len(x1), scale.len(y1)) };
     hd_over_backdrop(&pic, &shares, scale, at, (scale.len(x1 + l.width + 40), scale.len(y1 + l.height + 40)))
+}
+
+/// The copy overlaps the insertion mark as the pointer goes beyond the last icon.
+fn seven_drag_scene(quarters: i32, aero: bool) -> Framebuffer {
+    use bevel_core::seven::{Dpi, overflow, tray_drag::{self, Place}};
+    let mut scene = seven_box_picture(quarters, aero, false);
+    let scale = Scale::from_quarters(quarters);
+    let layout = overflow::layout(Dpi::P100, if aero { 3 } else { 1 }, aero);
+    let icons: Vec<Rect> = layout.icons.iter().map(|r| scale.rect(*r)).collect();
+    let (x, y) = (scale.len(60), scale.len(40));
+    let last = icons.last().unwrap();
+    let (px, py) = (last.x + scale.len(29), last.y + scale.len(9));
+    let at = tray_drag::insertion(&icons, Place::Box, px, py);
+    assert_eq!(at, icons.len());
+    let side = icons[0].w;
+    let rect = tray_drag::ghost_at(px, py, side, side);
+    let mut ghost = icon(&DOCUMENT, 4).downscaled(side);
+    for p in &mut ghost.pixels {
+        let a = ((*p >> 24) * u32::from(tray_drag::GHOST_ALPHA) + 127) / 255;
+        *p = (a << 24) | (*p & 0xFF_FFFF);
+    }
+    let mark = tray_drag::mark(&icons, at, Place::Box, Rect::new(0, 0, 0, 0)).unwrap();
+    let mut beam = Framebuffer::new(mark.w, mark.h, 0);
+    tray_drag::paint_mark(&mut beam, tray_drag::mark_ink(Place::Box, aero).0);
+    scene.draw_icon(&Icon { width: mark.w, height: mark.h, pixels: beam.pixels }, x + mark.x, y + mark.y);
+    scene.draw_icon(&ghost, x + rect.x, y + rect.y);
+    scene
 }
 
 /// 7's Jump List of Windows Explorer at Bevel95's size `quarters` from its masters, with Aero or
@@ -8538,4 +8611,39 @@ fn vista_notification_scenes(scenes: &mut Vec<Scene>, section: &'static str) {
         "Vista Basic, Customize Notification Icons with the second icon's list open",
         &mut w,
     );
+}
+
+fn seven_notify_window(basic: bool, list_open: bool) -> bevel_core::seven_notify::NotificationArea {
+    use bevel_core::aero_controls::Glass;
+    use bevel_core::kit::{Form, Key, Mods};
+    use bevel_core::seven_notify::{NotificationArea, Row};
+    use bevel_core::tray_choice::Choice;
+    let glass = Glass {
+        glass: Framebuffer::new(1, 1, rgb(0x6F8DB4)),
+        at: (100, 100),
+        screen: (1920, 1080),
+        basic,
+        active: true,
+        vista: false,
+    };
+    let rows = [
+        (&MAIL, "Mail Checker", "No new messages", Choice::Default),
+        (&COMPUTER, "Disk Monitor", "All disks are ready", Choice::Show),
+        (&DOCUMENT, "Note Taker", "Saved notes", Choice::Hide),
+        (&FOLDER, "Folder Sync", "Up to date", Choice::Show),
+    ]
+    .into_iter()
+    .map(|(art, name, tip, choice)| Row {
+        picture: Some(icon(art, 1)),
+        name: name.into(),
+        tip: tip.into(),
+        system: false,
+        choice,
+    })
+    .collect();
+    let mut form = NotificationArea::new(glass, rows, false);
+    if list_open {
+        form.key(Key::F4, Mods::default());
+    }
+    form
 }

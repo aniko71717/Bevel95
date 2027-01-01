@@ -99,6 +99,7 @@ pub mod taskbar_record;
 pub mod taskbar_report;
 pub mod taskbar_watch;
 pub mod seven_bar;
+pub mod seven_notify;
 pub mod seven_start;
 pub mod seven4;
 mod shell_about;
