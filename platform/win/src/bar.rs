@@ -1307,6 +1307,8 @@ pub fn run() -> u32 {
         };
         other(register_class(instance, popup::MENU_CLASS, Some(popup::menu_proc)));
         kit::ensure_class();
+        // Every window of the bar's in Windows 7's Aero frame shows the screen behind it there.
+        kit::keep_glass(crate::frame_glass::KEEPER);
         kit::register::<dialogs::DialogHost>();
         other(register_class(instance, dialogs::DIM_CLASS, Some(dialogs::dim_proc)));
         kit::register::<properties_window::PropertiesHost>();
@@ -5005,6 +5007,9 @@ pub fn apply_properties(values: bevel_core::properties::Values, style_chosen: bo
             aero_check(true);
             // The open sheets take Windows 7's frame and look, or leave them.
             properties_window::look_changed();
+        } else {
+            // (another colour, or transparency: the open windows' glass is made anew)
+            kit::glass_changed();
         }
     }
     if with_app(|app| app.clock_offset != values.clock_offset).unwrap_or(false) {

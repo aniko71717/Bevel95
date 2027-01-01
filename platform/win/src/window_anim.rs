@@ -131,6 +131,8 @@ fn start(real: HWND, picture: Framebuffer, at: Rect) {
         return;
     }
     windows_animation_off(hwnd);
+    // (A window's glass is read while its picture grows in over it: never its own picture.)
+    crate::glass::leave_out(hwnd);
     // (One log line an animation, when it is done: `tick`.)
     // Its first frame comes at the first tick, when the thread is free again (a layered window
     // shows nothing until it has a picture).
@@ -146,8 +148,7 @@ fn start(real: HWND, picture: Framebuffer, at: Rect) {
             log_win32("SetTimer(window animation)");
             for g in GHOSTS.with_borrow_mut(std::mem::take) {
                 show_real(g.real);
-                // SAFETY: the ghost window is ours.
-                unsafe { DestroyWindow(g.hwnd) };
+                end(g.hwnd);
             }
         }
     }
@@ -180,6 +181,13 @@ fn step(g: &mut Ghost) -> bool {
     true
 }
 
+/// A ghost window goes.
+fn end(ghost: HWND) {
+    crate::glass::let_in(ghost);
+    // SAFETY: the ghost window is ours.
+    unsafe { DestroyWindow(ghost) };
+}
+
 fn show_real(real: HWND) {
     if real.is_null() {
         return;
@@ -208,8 +216,7 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
         let ms = g.start.map_or(0, |t| t.elapsed().as_millis());
         log(&format!("window animation: {} done, {} frames in {ms} ms", if g.real.is_null() { "closing" } else { "opening" }, g.frames));
         show_real(g.real);
-        // SAFETY: the ghost window is ours.
-        unsafe { DestroyWindow(g.hwnd) };
+        end(g.hwnd);
     }
     if GHOSTS.with_borrow(Vec::is_empty) {
         // SAFETY: our own thread timer.

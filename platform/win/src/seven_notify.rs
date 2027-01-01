@@ -10,7 +10,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::bar::with_app;
-use crate::frame_glass::{GLASS_PACE, GLASS_TIMER, Slot};
 use crate::kit::{self, Hosted, Kind};
 use crate::notify_window::{LATE_TIMER, Late};
 use crate::properties_window::SettingsHost;
@@ -120,21 +119,7 @@ impl Hosted for SevenNotifyHost {
         }
     }
 
-    // Under Aero the frame shows the screen behind it, by the rules of the two sheets and Quick
-    // Search (`frame_glass`): read as it opens, moves, or something behind it changes.
-    fn created(hwnd: HWND) {
-        Self::placement_changed(hwnd);
-    }
-    fn placement_changed(hwnd: HWND) {
-        if let Some(look) = kit::look_of::<Self>() {
-            kit::update::<Self>(|h| Slot::NotificationArea.refresh(hwnd, Some(h.form.glass_mut()), look.scale));
-        }
-    }
-    fn moving(hwnd: HWND) {
-        Slot::NotificationArea.moving(hwnd);
-    }
-    fn closing(&mut self, hwnd: HWND) {
-        Slot::NotificationArea.close(hwnd);
+    fn closing(&mut self, _hwnd: HWND) {
         Late::forget();
     }
     fn timers() -> &'static [(usize, u32)] {
@@ -143,18 +128,8 @@ impl Hosted for SevenNotifyHost {
     fn timer_needed(&self, id: usize) -> bool {
         id != LATE_TIMER.0 || self.late.waiting()
     }
-    fn glass_timer(id: usize) -> bool {
-        id == GLASS_TIMER
-    }
     fn timer(&mut self, id: usize) -> bool {
-        if id == LATE_TIMER.0 {
-            return self.take_pictures();
-        }
-        let Some(hwnd) = kit::hwnd::<Self>() else { return false };
-        if id == GLASS_PACE {
-            Slot::NotificationArea.pace(hwnd);
-        }
-        id == GLASS_TIMER && Slot::NotificationArea.take(hwnd, Some(self.form.glass_mut()))
+        id == LATE_TIMER.0 && self.take_pictures()
     }
 
     fn closed(&mut self) {
@@ -226,26 +201,21 @@ mod tests {
     use super::*;
     use bevel_core::aero_controls::Glass;
     use bevel_core::fb::Framebuffer;
-    use bevel_core::kit::Form;
 
-    /// 2027-01-01 (the person's photograph: a plain frame under Aero): the window's frame takes the
-    /// glass read behind it, and the window is an ordinary one.
+    /// The window is an ordinary one, and no timer of its own runs while no picture is waited for (its
+    /// frame's glass: `frame_glass`).
     #[test]
-    fn the_frame_takes_the_glass_read_behind_it_and_the_window_is_not_topmost() {
-        let glass = |color, active| Glass {
-            glass: Framebuffer::new(4, 4, color),
+    fn the_window_is_not_topmost_and_rests() {
+        let glass = Glass {
+            glass: Framebuffer::new(4, 4, 0xFF11_1111),
             at: (0, 0),
             screen: (1920, 1080),
             basic: false,
-            active,
+            active: true,
             vista: false,
         };
-        let form = NotificationArea::new(glass(0xFF11_1111, false), Vec::new(), false);
-        let mut host = SevenNotifyHost { form, identities: Vec::new(), sheets: [None; 2], late: Late::default() };
-        assert!(SevenNotifyHost::glass_timer(GLASS_TIMER), "a new glass alone is told from any other change");
-        assert!(crate::frame_glass::hand_over(host.form.glass_mut(), Some(glass(0xFF22_3344, true))));
-        let now = host.form().frame_glass().expect("the 7 frame's glass");
-        assert_eq!((now.glass.get(2, 2), now.active), (0xFF22_3344, false), "the new glass, still behind");
+        let form = NotificationArea::new(glass, Vec::new(), false);
+        let host = SevenNotifyHost { form, identities: Vec::new(), sheets: [None; 2], late: Late::default() };
         assert!(!host.timer_needed(LATE_TIMER.0), "nothing waited for: no timer runs");
         let (ex, _, owner) = kit::styles(&Kind::Window);
         assert!(ex & windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST == 0 && owner.is_null());

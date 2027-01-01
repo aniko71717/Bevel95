@@ -441,7 +441,7 @@ pub fn open(n: Available, auto: bool) {
     let Some((m, color, aero)) = with_app(|app| (app.monitor, app.seven_color, app.aero_glass())) else {
         return;
     };
-    // The frame's glass is one colour: the screen behind is never read for it.
+    // (One colour until the screen behind is read, `frame_glass`; the dialog itself is never read.)
     let glass = Glass { glass: Framebuffer::new(1, 1, color.opaque()), at: (0, 0), screen: (1, 1), basic: !aero, active: true, vista: false };
     let mut form = KeyDialog::new(&n.ssid, glass);
     // A WPA network's key is checked at OK (8 to 63 characters, or 64 hexadecimal digits).

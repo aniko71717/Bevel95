@@ -83,11 +83,6 @@ impl NotificationArea {
         self.choices.iter().copied().enumerate().filter(|&(i, c)| c != self.rows[i].choice)
     }
 
-    /// The frame's glass, for the host that reads the screen behind the window.
-    pub fn glass_mut(&mut self) -> &mut Glass {
-        &mut self.glass
-    }
-
     /// A row's larger picture, read after the window opened.
     pub fn set_picture(&mut self, row: usize, picture: Icon) {
         if let Some(r) = self.rows.get_mut(row) {
@@ -200,6 +195,10 @@ impl Form for NotificationArea {
 
     fn frame_glass(&self) -> Option<&Glass> {
         Some(&self.glass)
+    }
+
+    fn frame_glass_mut(&mut self) -> Option<&mut Glass> {
+        Some(&mut self.glass)
     }
 
     fn title_rows(&self) -> std::ops::Range<i32> {

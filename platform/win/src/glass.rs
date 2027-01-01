@@ -38,8 +38,8 @@ use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
 #[cfg(test)]
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
-pub use bevel_winkit::magnifier::leave_out;
-use bevel_winkit::magnifier::{self, forget_readers, read_behind, read_without};
+pub use bevel_winkit::magnifier::{leave_out, leave_out_below};
+use bevel_winkit::magnifier::{self, Whose, read_behind, read_without};
 
 use crate::glass_still::{self, For, Found};
 #[cfg(test)]
@@ -187,7 +187,7 @@ pub fn screen(r: Rect, out: &[usize]) -> Option<Framebuffer> {
         return None;
     }
     if out.is_empty() {
-        return read_behind(bar, r);
+        return read_behind(bar, r, Whose::Bar);
     }
     read_without(bar, r, out)
 }
@@ -198,7 +198,7 @@ pub fn screen(r: Rect, out: &[usize]) -> Option<Framebuffer> {
 #[cfg(test)]
 fn behind(bar: HWND, r: Rect) -> Option<Framebuffer> {
     let bar = bar as usize;
-    on_glass(move || read_behind(bar as HWND, r)).flatten()
+    on_glass(move || read_behind(bar as HWND, r, Whose::Bar)).flatten()
 }
 
 /// A read for the glass's thread; it sends its own answer back.
@@ -405,8 +405,8 @@ thread_local! {
 /// Hears windows move, show, hide or come to the front (each such event has the glass read), on
 /// the bar's thread, which pumps messages; once, until `unwatch`. The glass's own thread starts with
 /// the first read asked of it. A read that sees a window opened over the bar (a preview, a flyout)
-/// is made with a magnifier made again when the windows left out change: one that has read takes
-/// a new list only about 100 ms later (2026-12-10, Windows 11).
+/// is made with a magnifier of its own list of windows left out (`magnifier::Reader`): one that has
+/// read takes a new list only about 100 ms later (2026-12-10, Windows 11).
 fn hook() {
     HOOKS.with_borrow_mut(|hooks| {
         if !hooks.is_empty() {
@@ -454,11 +454,12 @@ pub fn follow(f: fn()) {
     });
 }
 
-/// Reads the screen round `r` on `monitor` (screen pixels; the bar `bar` and the windows
-/// `leave_out` was given unseen) on the glass's thread, never waiting for it: `done` gets it there
-/// with where it lies (None: it could not be read). Such reads come at most every `gap_ms` (the
-/// glass's thread waits the rest of it first).
-pub fn read_later(bar: HWND, r: Rect, monitor: &RECT, gap_ms: u64, done: impl FnOnce(Option<(Framebuffer, Rect)>) + Send + 'static) {
+/// Reads the screen round `r` on `monitor` (screen pixels) for the glass of our window `of` (the bar
+/// `bar`, the windows `leave_out` was given, `of` itself and our framed windows above it unseen) on the
+/// glass's thread, never waiting for it: `done` gets it there with where it lies (None: it could not be
+/// read). Such reads, whichever window's, come at most every `gap_ms` (the glass's thread waits the rest
+/// of it first).
+pub fn read_later(bar: HWND, of: usize, r: Rect, monitor: &RECT, gap_ms: u64, done: impl FnOnce(Option<(Framebuffer, Rect)>) + Send + 'static) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let (bar, monitor) = (bar as usize, rect(monitor));
     later(move || {
@@ -468,7 +469,7 @@ pub fn read_later(bar: HWND, r: Rect, monitor: &RECT, gap_ms: u64, done: impl Fn
         }
         *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         let at = reach(r, monitor);
-        done(read_behind(bar as HWND, at).map(|fb| (fb, at)));
+        done(read_behind(bar as HWND, at, Whose::Window(of)).map(|fb| (fb, at)));
     });
 }
 
@@ -533,7 +534,7 @@ fn serve(jobs: &mpsc::Receiver<Job>) {
     unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE) };
     // SAFETY: a plain query.
     GLASS_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
-    let (mut left, mut changes, mut since) = (0, magnifier::filter_generation(), None);
+    let (mut left, mut since) = (0, None);
     // The panels that stand still over the screen (`glass_still`): looked behind between the bar's reads.
     let mut still = glass_still::Watching::default();
     let (mut last, mut moved, mut gap, mut made_at) = (Instant::now() - FRAME, false, FRAME, None::<Instant>);
@@ -567,7 +568,7 @@ fn serve(jobs: &mpsc::Receiver<Job>) {
         let panel_due = still.next_due();
         let now = Instant::now();
         if panel_due.is_some_and(|d| d <= now && (left == 0 || now < next || d + PANEL_PATIENCE <= now)) {
-            look_behind_a_panel(&mut still, &mut changes);
+            look_behind_a_panel(&mut still);
             continue;
         }
         // Nothing to do now: asleep until a job (each sent with a message: `send`), a message to
@@ -606,13 +607,8 @@ fn serve(jobs: &mpsc::Receiver<Job>) {
             (left, since) = (0, None);
             continue;
         };
-        let now_changes = magnifier::filter_generation();
-        if now_changes != changes {
-            changes = now_changes;
-            forget_readers();
-        }
         let at = reach_by(w.bar, w.monitor, w.factor);
-        let Some(around) = read_behind(w.hwnd as HWND, at) else {
+        let Some(around) = read_behind(w.hwnd as HWND, at, Whose::Bar) else {
             (left, since) = (0, None);
             if !FAILED.swap(true, Ordering::SeqCst) {
                 // SAFETY: the bar's window, only a repaint queued (from any thread): drawn as Basic.
@@ -666,10 +662,10 @@ fn ms_until(t: Instant) -> u32 {
 }
 
 /// One look behind the panel whose turn it is (`glass_still`): nothing, or its glass made again and
-/// handed over as `glass_over`'s is, or the word given. `changes`: the windows left out as the
-/// magnifiers have them (as the bar's own reads keep it).
-fn look_behind_a_panel(still: &mut glass_still::Watching, changes: &mut u32) {
+/// handed over as `glass_over`'s is, or the word given.
+fn look_behind_a_panel(still: &mut glass_still::Watching) {
     let now = Instant::now();
+    let framed = still.framed();
     let Some((id, panel)) = still.due_at(now) else { return };
     // Read only while the bar's glass may be, and while the panel shows (its window hidden: nothing).
     // SAFETY: a plain query of a window that may be gone (then it is not visible).
@@ -685,13 +681,16 @@ fn look_behind_a_panel(still: &mut glass_still::Watching, changes: &mut u32) {
         panel.wait(now + glass_still::CHANGING);
         return;
     }
-    let left_out = magnifier::filter_generation();
-    if *changes != left_out {
-        *changes = left_out;
-        forget_readers();
-    }
     let bar = crate::bar::BAR_HWND.load(Ordering::SeqCst) as HWND;
-    match (panel.look(now, &mut |r| read_behind(bar, r)), panel.what) {
+    let whose = match panel.what {
+        For::Glass { .. } => Whose::Panel,
+        For::Word(_) => Whose::Window(panel.hwnd),
+    };
+    let found = panel.look(now, &mut |r| read_behind(bar, r, whose));
+    if matches!(panel.what, For::Word(_)) {
+        panel.share(now, framed);
+    }
+    match (found, panel.what) {
         (Found::New(around), For::Glass { r, color, factor, to, msg }) => {
             let read = now.elapsed();
             let g = glass_of(&around, panel.at(), r, factor, &color);
@@ -839,7 +838,7 @@ pub fn glass_over(bar: HWND, to: HWND, msg: u32, r: Rect, monitor: &RECT, color:
     let (bar, to, monitor) = (bar as usize, to as usize, rect(monitor));
     later(move || {
         let at = reach_by(r, monitor, factor);
-        let Some(around) = read_behind(bar as HWND, at) else { return };
+        let Some(around) = read_behind(bar as HWND, at, Whose::Panel) else { return };
         let g = glass_of(&around, at, r, factor, &color);
         hand_over(to, msg, (r, color, factor, g));
     });

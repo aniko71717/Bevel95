@@ -4595,6 +4595,8 @@ impl Hosted for FolderHost {
         if dropped_record {
             save();
         }
+        // (an open question's glass follows Aero, its colour and transparency)
+        kit::glass_changed();
         bin_style_changed();
     }
 }
@@ -7432,6 +7434,7 @@ fn main() {
     HUB_HOLDER.store(holder, Ordering::SeqCst);
     let (era, look, tabs_now) = seven_window::settings();
     let (era, _) = xp_look(era, &look);
+    kit::keep_glass(seven_window::KEEPER);
     bevel_winkit::com::init();
     // Windows' drag and drop for files between the windows and other programs.
     bevel_winkit::dragdrop::init();

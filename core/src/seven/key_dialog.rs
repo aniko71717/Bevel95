@@ -257,6 +257,21 @@ impl Form for KeyDialog {
     fn title_rows(&self) -> std::ops::Range<i32> {
         0..aero_controls::TOP
     }
+    /// Aero's frame shows the screen behind the window since 2027-01-01, so it has the round corners
+    /// and, above size 1, the frame from its masters that every other window in it has. (Basic, which
+    /// never opens this window, `dress::under`, stays as it was.)
+    fn cut_rows(&self) -> Vec<(i32, i32, i32)> {
+        self.frame_glass().map(|g| aero_controls::corner_cuts(g, self.l.size.0, self.l.size.1)).unwrap_or_default()
+    }
+    fn frame_glass(&self) -> Option<&Glass> {
+        Some(&self.glass).filter(|g| !g.basic)
+    }
+    fn frame_glass_mut(&mut self) -> Option<&mut Glass> {
+        Some(&mut self.glass)
+    }
+    fn set_active(&mut self, active: bool) {
+        self.glass.active = active || self.glass.basic;
+    }
     fn rect(&self, part: Part) -> Option<Rect> {
         let key = self.stage == Stage::Key;
         match part {

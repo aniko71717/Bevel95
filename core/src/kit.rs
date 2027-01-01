@@ -330,6 +330,12 @@ pub trait Form {
     fn frame_glass(&self) -> Option<&crate::aero_controls::Glass> {
         None
     }
+    /// The same glass, for the host that reads the screen behind the window and lays it there (since
+    /// 2027-01-01 every window in Windows 7's frame under Aero). None (the default): the window has
+    /// no such frame, or its own program reads its glass (the folder windows).
+    fn frame_glass_mut(&mut self) -> Option<&mut crate::aero_controls::Glass> {
+        None
+    }
     /// Paints that list into `fb`, which is its size.
     fn paint_drop(&self, _fb: &mut Framebuffer, _theme: &Theme, _fonts: &Fonts) {}
     /// Whether a drop-down list of the window is open now (inside the window, as Shut Down's, or

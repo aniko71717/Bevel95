@@ -1,6 +1,6 @@
 //! The glass of Bevel95's panels that stand still while they are open (the 7 style's Start menu, a
 //! Jump List, the previews, the box of hidden icons, the volume and network flyouts, and the frames of
-//! Quick Search and the two property sheets): kept as the screen behind them is (GitHub issue 109: the Start menu's
+//! the bar's windows, `frame_glass`): kept as the screen behind them is (GitHub issue 109: the Start menu's
 //! glass was read once, as it opened, and showed that picture until it closed).
 //!
 //! No window event tells of a video, an animation or a page redrawn behind a panel, and Windows has no
@@ -149,6 +149,12 @@ impl Panel {
     /// The next look not before `t` (the panel is hidden, its last glass not taken yet).
     pub fn wait(&mut self, t: Instant) {
         self.due = self.due.max(t);
+    }
+
+    /// One of `framed` windows whose frames' strips are looked at: the look just made, at `now`, puts the
+    /// next off that many times as long, so that all of them together cost what one does.
+    pub fn share(&mut self, now: Instant, framed: usize) {
+        self.due = now + self.due.saturating_duration_since(now) * framed.clamp(1, 8) as u32;
     }
 
     /// The place whose pixels are asked, the blur's reach with it.
@@ -306,6 +312,11 @@ impl Watching {
     /// When the next look is due (None: no panel is open).
     pub fn next_due(&self) -> Option<Instant> {
         self.panels.iter().map(|(_, p)| p.due()).min()
+    }
+
+    /// How many windows with a glass frame are looked behind (`Panel::share`).
+    pub fn framed(&self) -> usize {
+        self.panels.iter().filter(|(_, p)| matches!(p.what, For::Word(_))).count()
     }
 
     /// A window event (`Panel::stirred`), for every panel.
@@ -502,6 +513,34 @@ mod tests {
             }
         }
         assert!((36..=41).contains(&whole), "{whole} whole reads in 5 s of moving windows");
+    }
+
+    /// Five framed windows at rest are looked behind no oftener, together, than one: two looks a second,
+    /// a strip each.
+    #[test]
+    fn several_frames_at_rest_cost_what_one_does() {
+        fn word(_: usize) {}
+        for open in [1usize, 2, 5] {
+            let now = Instant::now();
+            let strips = vec![Rect::new(0, 0, 90, 30), Rect::new(0, 60, 90, 8), Rect::new(0, 30, 8, 30), Rect::new(82, 30, 8, 30)];
+            let mut w = Watching::default();
+            for k in 0..open {
+                w.panels.push((k as u64, Panel::of_parts(900 + k, For::Word(word), Rect::new(0, 0, 90, 68), strips.clone(), now)));
+            }
+            assert_eq!(w.framed(), open);
+            let mut looks = 0;
+            // (after each strip was seen once)
+            for (from, to) in [(0, 30), (30, 90)] {
+                looks = 0;
+                while let Some((_, p)) = w.panels.iter_mut().map(|(id, p)| (*id, p)).min_by_key(|(_, p)| p.due()).filter(|(_, p)| p.due() < now + Duration::from_secs(to)) {
+                    let t = p.due();
+                    p.look(t, &mut |r| Some(Framebuffer::new(r.w, r.h, 1)));
+                    p.share(t, open);
+                    looks += i32::from(t >= now + Duration::from_secs(from));
+                }
+            }
+            assert!((118..=125).contains(&looks), "{open} windows: {looks} looks in a minute");
+        }
     }
 
     /// A frame's strips (Quick Search): the word once for each change, none while nothing changes; a

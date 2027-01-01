@@ -17,7 +17,6 @@ use bevel_core::properties::{Page, Part, Properties, PropertiesWindow, Sheet, Va
 use windows_sys::Win32::UI::Shell::{SHARD_PIDL, SHAddToRecentDocs};
 
 use crate::bar::{self, with_app};
-use crate::frame_glass::{GLASS_PACE, GLASS_TIMER, Slot};
 use crate::kit::{self, Hosted};
 use crate::log::log;
 use crate::util::come_forward;
@@ -80,25 +79,13 @@ impl<const OWN: bool> Hosted for SheetHost<OWN> {
     fn activate(part: Part) {
         activate::<OWN>(part);
     }
-    fn moving(hwnd: windows_sys::Win32::Foundation::HWND) {
-        Slot::sheet(OWN).moving(hwnd);
-    }
-    /// Windows 7's frame: the glass is read again where the window went.
-    fn placement_changed(_hwnd: windows_sys::Win32::Foundation::HWND) {
-        refresh_glass::<OWN>();
-    }
     /// Opens as Windows 7's windows did under the 7 style (`window_anim`).
     fn created(hwnd: windows_sys::Win32::Foundation::HWND) {
         let (seven, aero) = kit::with::<Self, _>(|h| (h.form.seven.is_some(), h.form.seven.as_ref().is_some_and(|g| !g.basic))).unwrap_or_default();
-        // The picture that grows in has its frame's glass already.
-        refresh_glass::<OWN>();
         crate::window_anim::opened::<Self>(hwnd, seven, aero);
     }
     fn request_close() {
         close_one::<OWN>();
-    }
-    fn closing(&mut self, hwnd: windows_sys::Win32::Foundation::HWND) {
-        Slot::sheet(OWN).close(hwnd);
     }
     fn timers() -> &'static [(usize, u32)] {
         // Only Bevel95 Settings has the list of programs.
@@ -122,25 +109,12 @@ impl<const OWN: bool> Hosted for SheetHost<OWN> {
             _ => true,
         }
     }
-    fn glass_timer(id: usize) -> bool {
-        id == GLASS_TIMER
-    }
     fn timer(&mut self, id: usize) -> bool {
         if id == ANIM_TIMER {
             self.ticked.set(true);
             let busy = self.form.animating();
             self.idle.set(if busy { 0 } else { self.idle.get() + 1 });
             return busy;
-        }
-        if id == GLASS_TIMER {
-            let Some(hwnd) = kit::hwnd::<Self>() else { return false };
-            return Slot::sheet(OWN).take(hwnd, self.form.seven.as_mut());
-        }
-        if id == GLASS_PACE {
-            if let Some(hwnd) = kit::hwnd::<Self>() {
-                Slot::sheet(OWN).pace(hwnd);
-            }
-            return false;
         }
         if id == PULSE_TIMER {
             // A pulse's step is not an event that may have changed a control: the fades' timer
@@ -317,12 +291,11 @@ fn open_sheet<const OWN: bool>() {
     form.motion = std::cell::RefCell::new(bevel_core::aero_motion::Motion::started());
     if kit::open_sheet(SheetHost::<OWN>::new(form), place::<OWN>).is_some() {
         log(if OWN { "opened Bevel95 Settings" } else { "opened Taskbar Properties" });
-        refresh_glass::<OWN>();
     }
 }
 
 /// Under the 7 style the sheets wear Windows 7's look (`kit::sheet_look`) and its frame
-/// (`aero_controls::frame`): its glass, one colour, made at the window's size by `refresh_glass`.
+/// (`aero_controls::frame`): its glass, one colour, until `frame_glass` lays the screen behind there.
 /// Under Aero DWM's frame; under Windows 7 Basic (since 2026-12-16, the person's decision) Basic's
 /// frame from its `chrome` art (before, Basic kept the sheets' classic look). Aero is on as the bar
 /// has it (`App::aero_glass`, at every size: the sheets are enlarged by the size in force and their
@@ -330,13 +303,6 @@ fn open_sheet<const OWN: bool>() {
 fn seven_frame() -> Option<Glass> {
     // (Under the Vista style, since 2026-12-16, Vista Basic's frame and Vista's controls: `kit::seven_glass`.)
     kit::seven_glass()
-}
-
-/// The host may have fitted a smaller scale than the bar's on a small display.
-fn refresh_glass<const OWN: bool>() {
-    let Some(hwnd) = kit::hwnd::<SheetHost<OWN>>() else { return };
-    let Some(look) = kit::look_of::<SheetHost<OWN>>() else { return };
-    kit::update::<SheetHost<OWN>>(|h| Slot::sheet(OWN).refresh(hwnd, h.form.seven.as_mut(), look.scale));
 }
 
 /// Where a window goes. Taskbar Properties: as Windows put it, at the left just above the
@@ -415,9 +381,9 @@ pub fn look_changed() {
     crate::vista_taskbar_window::close();
     follow_bar::<false>();
     follow_bar::<true>();
-    // Windows 7's frame follows Aero, its colour and transparency (no change of look).
-    refresh_glass::<false>();
-    refresh_glass::<true>();
+    // Windows 7's frame follows Aero, its colour and transparency (no change of look), round every
+    // open window.
+    kit::glass_changed();
 }
 
 fn follow_bar<const OWN: bool>() {

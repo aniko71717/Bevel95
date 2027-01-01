@@ -1,7 +1,7 @@
 //! Windows 7's "Shut Down Windows" under the 7 style (`bevel_core::seven::shut_down`): opened by the
 //! Start menu's Shut down button (Shut down chosen) and by Restart and Log off in its Shut down
 //! options (that choice chosen); nothing ends the session until OK. Its frame: Aero's or Basic's
-//! as the bar has it, one colour behind (no reading of the screen, as Connect to a Network).
+//! as the bar has it, the screen behind it in Aero's (`frame_glass`; Windows 7 dimmed nothing).
 //! What OK carries out is the existing code of the other looks' Shut Down windows
 //! (`dialogs::carry_out`).
 

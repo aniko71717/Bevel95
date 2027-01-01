@@ -57,7 +57,7 @@ pub(super) fn in_frame(place: ConfirmPlace) -> ConfirmPlace {
     look.theme = bevel_core::theme::WIN7_DIALOGS;
     look.regular = bevel_core::text::tahoma_cleartype(false).clone();
     look.bold = bevel_core::text::tahoma_cleartype(true).clone();
-    // (one colour, never read from the screen: as the bar's dialogs)
+    // (one colour until the screen behind is read for it: `KEEPER`)
     let glass = Glass {
         glass: Framebuffer::new(1, 1, st.color.opaque()),
         at: (0, 0),
@@ -216,10 +216,14 @@ struct Request {
     /// Asked because another window moved, showed, hid or came forward (`followed`): read at the
     /// slow pace (`BEHIND_GAP`), and given to the window only when the glass changed.
     behind: bool,
+    /// For a question or message in Windows 7's frame (`KEEPER`), not a folder window.
+    dialog: bool,
 }
 struct Work {
     hwnd: usize,
     epoch: u64,
+    /// A question's or message's last request (`ask_dialogs`).
+    dialog: Option<Request>,
     want: Option<Request>,
     queued: bool,
     done: Option<Glass>,
@@ -283,32 +287,56 @@ fn ask(hwnd: HWND, behind: bool) {
         return;
     };
     let mut r = RECT::default();
-    // SAFETY: a live folder window, its current monitor, and initialized output structures.
-    let monitor = unsafe {
-        if IsIconic(hwnd) != 0 || GetWindowRect(hwnd, &mut r) == 0 {
-            return;
-        }
-        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut m) == 0 {
-            return;
-        }
-        m.rcMonitor
-    };
-    let rect = |r: RECT| Rect::new(r.left, r.top, rect_w(&r), rect_h(&r));
-    let at = rect(r);
+    // SAFETY: a live folder window and an initialized output structure.
+    if unsafe { IsIconic(hwnd) != 0 || GetWindowRect(hwnd, &mut r) == 0 } {
+        return;
+    }
+    let Some(monitor) = monitor_of(hwnd) else { return };
+    let at = rect_of(r);
     if at.w <= 0 || at.h <= 0 {
         return;
     }
-    let id = hwnd as usize;
+    queue(hwnd as usize, Request { epoch: 0, at, monitor, style: st, scale: look.scale, size, behind, dialog: false });
+    // (a question over this window shows it in its own glass)
+    ask_dialogs();
+}
+
+fn rect_of(r: RECT) -> Rect {
+    Rect::new(r.left, r.top, rect_w(&r), rect_h(&r))
+}
+
+/// The screen the window stands on.
+fn monitor_of(hwnd: HWND) -> Option<Rect> {
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: plain queries; a correctly sized structure.
+    let ok = unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut m) } != 0;
+    ok.then(|| rect_of(m.rcMonitor))
+}
+
+/// Something behind the open questions and messages may have changed: their glass is read again at the
+/// slow pace.
+fn ask_dialogs() {
+    let open: Vec<(usize, Request)> = WORK.lock().map(|all| all.iter().filter_map(|w| Some((w.hwnd, w.dialog?))).collect()).unwrap_or_default();
+    for (id, request) in open {
+        queue(id, Request { behind: true, ..request });
+    }
+}
+
+/// Hands the window's request to the reader, the latest in place of one still waiting.
+fn queue(id: usize, request: Request) {
     let Ok(mut all) = WORK.lock() else {
         return;
     };
     let k = all.iter().position(|w| w.hwnd == id).unwrap_or_else(|| {
-        all.push(Work { hwnd: id, epoch: NEXT.fetch_add(1, Ordering::Relaxed), want: None, queued: false, done: None, made_from: None });
+        all.push(Work { hwnd: id, epoch: NEXT.fetch_add(1, Ordering::Relaxed), dialog: None, want: None, queued: false, done: None, made_from: None });
         all.len() - 1
     });
     let w = &mut all[k];
-    w.want = Some(latest(w.want, Request { epoch: w.epoch, at, monitor: rect(monitor), style: st, scale: look.scale, size, behind }));
+    let request = Request { epoch: w.epoch, ..request };
+    if request.dialog {
+        w.dialog = Some(request);
+    }
+    w.want = Some(latest(w.want, request));
     if !w.queued {
         let tx = READER.get_or_init(|| {
             let (tx, rx) = mpsc::channel();
@@ -318,6 +346,71 @@ fn ask(hwnd: HWND, behind: bool) {
             tx
         });
         w.queued = tx.send(id).is_ok();
+    }
+}
+
+/// The program's questions and messages in Windows 7's frame (`in_frame`): since 2027-01-01 the screen
+/// behind them in their glass too, by the same reader and the same rules as the folder windows' own.
+pub(super) const KEEPER: kit::GlassKeeper =
+    kit::GlassKeeper { placed: dialog_placed, moving: dialog_moving, timer: dialog_timer, closing: dialog_closing };
+
+fn clear_style() -> Option<Style> {
+    STYLE.get().filter(|s| s.aero && s.transparent)
+}
+
+fn dialog_placed(window: &kit::GlassWindow, glass: &mut Glass) -> bool {
+    let Some(st) = STYLE.get() else { return false };
+    let id = window.hwnd as usize;
+    let live = clear_style().is_some();
+    let read = WORK.lock().is_ok_and(|all| all.iter().any(|w| w.hwnd == id && w.made_from.is_some()));
+    let keep = live && read && !glass.basic && (glass.glass.width, glass.glass.height) == window.size;
+    let mut changed = false;
+    if !keep {
+        dialog_closing(window.hwnd);
+        let color = Framebuffer::new(window.size.0, window.size.1, st.color.opaque());
+        let flat = Glass { glass: color, basic: !st.aero, ..glass.clone() };
+        changed = *glass != flat;
+        *glass = flat;
+    }
+    if live {
+        // (never in its own glass, nor in the folder window's under it)
+        magnifier::leave_out_below(window.hwnd);
+        follow_others();
+        dialog_moving(window);
+    }
+    changed
+}
+
+fn dialog_moving(window: &kit::GlassWindow) {
+    let mut r = RECT::default();
+    // SAFETY: our own window and an initialized output structure.
+    let known = unsafe { GetWindowRect(window.hwnd, &mut r) } != 0;
+    let (Some(style), Some(monitor), true) = (clear_style(), monitor_of(window.hwnd), known) else { return };
+    let f = window.frame;
+    let at = Rect::new(r.left + f.x, r.top + f.y, f.w, f.h);
+    queue(window.hwnd as usize, Request { epoch: 0, at, monitor, scale: window.scale, style, size: window.size, behind: false, dialog: true });
+}
+
+fn dialog_timer(hwnd: HWND, id: usize, glass: &mut Glass) -> bool {
+    if id != kit::GLASS_TIMER || glass.basic {
+        return false;
+    }
+    let done = WORK.lock().ok().and_then(|mut all| all.iter_mut().find(|w| w.hwnd == hwnd as usize)?.done.take());
+    let Some(g) = done.filter(|g| (g.glass.width, g.glass.height) == (glass.glass.width, glass.glass.height)) else { return false };
+    *glass = Glass { active: glass.active, ..g };
+    true
+}
+
+/// Any of the program's windows goes (or a question's glass is made anew): only a question's or
+/// message's work is here to be forgotten.
+fn dialog_closing(hwnd: HWND) {
+    let gone = WORK.lock().is_ok_and(|mut all| {
+        let before = all.len();
+        all.retain(|w| w.hwnd != hwnd as usize || w.dialog.is_none());
+        all.len() != before
+    });
+    if gone {
+        magnifier::let_in(hwnd);
     }
 }
 
@@ -378,6 +471,8 @@ unsafe extern "system" fn heard(
             }
         });
     }
+    // (also with no folder window open: a Properties window's message)
+    ask_dialogs();
 }
 
 pub(super) fn take(host: &mut FolderHost) -> bool {
@@ -397,7 +492,6 @@ pub(super) fn take(host: &mut FolderHost) -> bool {
 
 fn reader(rx: mpsc::Receiver<usize>) {
     let mut last: Option<std::time::Instant> = None;
-    let mut previous = 0;
     let mut cost = Duration::ZERO;
     while let Ok(id) = rx.recv() {
         let for_others = WORK.lock().ok().and_then(|all| all.iter().find(|w| w.hwnd == id)?.want.map(|r| r.behind)).unwrap_or(false);
@@ -421,14 +515,10 @@ fn reader(rx: mpsc::Receiver<usize>) {
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 DispatchMessageW(&msg);
             }
-            if IsIconic(id as HWND) != 0 || IsWindowVisible(id as HWND) == 0 {
+            // (a question's is read as it opens, just before it shows)
+            if !job.dialog && (IsIconic(id as HWND) != 0 || IsWindowVisible(id as HWND) == 0) {
                 continue;
             }
-        }
-        // A reused magnifier can show the previous exclusion list briefly.
-        if previous != job.epoch {
-            magnifier::forget_readers();
-            previous = job.epoch;
         }
         let read_at = std::time::Instant::now();
         let made = behind(id as HWND, job);
@@ -449,7 +539,7 @@ fn reader(rx: mpsc::Receiver<usize>) {
             w.done = Some(g);
             // SAFETY: a notification without pointers, consumed by this same window only.
             unsafe {
-                PostMessageW(id as HWND, WM_TIMER, READY, 0);
+                PostMessageW(id as HWND, WM_TIMER, if job.dialog { kit::GLASS_TIMER } else { READY }, 0);
             }
         }
     }
@@ -462,7 +552,7 @@ fn behind(hwnd: HWND, job: Request) -> Option<Glass> {
     let mut out = Framebuffer::new(w, h, color.opaque());
     // Restrict each read to a strip plus the blur radius. Even on a maximized window
     // the worker never copies a screenful of files to get at eight pixels on each side.
-    let top = seven::TOP.min(h);
+    let top = if job.dialog { bevel_core::aero_controls::TOP } else { seven::TOP }.min(h);
     let edge = 8.min(w / 2).min((h - top).max(0));
     let pad = s.len(glass::REACH_X.max(glass::REACH_Y)) + 4;
     for r in [
@@ -485,7 +575,7 @@ fn behind(hwnd: HWND, job: Request) -> Option<Glass> {
         if read.w <= 0 || read.h <= 0 {
             continue;
         }
-        let source = magnifier::read_behind(hwnd, read)?;
+        let source = magnifier::read_behind(hwnd, read, magnifier::Whose::Window(hwnd as usize))?;
         let piece = glass::glass_enlarged(&source, (x - left, y - t), r.w, r.h, s, &color);
         out.blit(&piece, r.x, r.y);
     }
@@ -505,7 +595,7 @@ mod tests {
 
     fn request(x: i32, behind: bool) -> Request {
         let style = Style { color: Colorization::default(), aero: true, transparent: true };
-        Request { epoch: 1, at: Rect::new(x, 0, 10, 10), monitor: Rect::new(0, 0, 100, 100), scale: Scale::ONE, style, size: (10, 10), behind }
+        Request { epoch: 1, at: Rect::new(x, 0, 10, 10), monitor: Rect::new(0, 0, 100, 100), scale: Scale::ONE, style, size: (10, 10), behind, dialog: false }
     }
 
     /// 2026-12-20: the latest place always wins; a request of the window's own move stays one (its

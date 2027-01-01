@@ -4116,6 +4116,25 @@ fn xp_scenes() -> Vec<Scene> {    use bevel_core::paint::PointerPart;
             }
         }
     }
+    // 2027-01-01 (the person: "they should all be glass"): the rest of the windows in Aero's frame, over
+    // the made-up backdrop as every one above.
+    for (q, label) in [(4, "1"), (8, "2")] {
+        for (window, caption) in [
+            ("size-question", "The bar's Size question under 7 Aero: the glass of the frame shows the screen behind it"),
+            ("message", "One of the bar's messages under 7 Aero: the glass of the frame shows the screen behind it"),
+            ("delete-file", "Windows 7's own Delete File question under Aero (the folder windows', the Start menu's): the screen behind it in the frame's glass"),
+            ("shift-delete-file", "Windows 7's Delete File question for good under Aero: the screen behind it in the frame's glass"),
+            ("rename-item", "The Start menu's Rename under 7 Aero: the glass of the frame shows the screen behind it"),
+        ] {
+            scenes.push(Scene { section, name: format!("win7-{window}-aero-{label}"), caption, image: seven_framed_scene(window, q, false) });
+        }
+        scenes.push(Scene {
+            section,
+            name: format!("win7-connect-network-aero-{label}"),
+            caption: "Windows 7's Connect to a Network under Aero (it opens under Aero alone), a made-up network: the screen behind it in the frame's glass, its corners round",
+            image: seven_form_scene(seven_key_dialog(), q),
+        });
+    }
     scenes.push(Scene {
         section,
         name: "win7-shutdown-open-1".into(),
@@ -4274,6 +4293,27 @@ fn seven_date_time_window(basic: bool) -> bevel_core::seven::date_time::SevenDat
     SevenDateTime::new(now, "(UTC-08:00) Pacific Time (US & Canada)".into(), dst_note(now, begins, ends, 60), glass)
 }
 
+/// Connect to a Network for a made-up network, a key typed and hidden.
+fn seven_key_dialog() -> bevel_core::seven::key_dialog::KeyDialog {
+    use bevel_core::aero_controls::Glass;
+    use bevel_core::kit::Form;
+    let glass = Glass { glass: Framebuffer::new(1, 1, rgb(0x6F8DB4)), at: (100, 100), screen: (1920, 1080), basic: false, active: true, vista: false };
+    let mut d = bevel_core::seven::key_dialog::KeyDialog::new("Example", glass);
+    "made up".chars().for_each(|c| {
+        d.typed(c);
+    });
+    d
+}
+
+/// Under Aero what stands behind the laid-out window `w` in its frame's glass, as the host reads it for
+/// every window in that frame since 2027-01-01 (the made-up backdrop, the window at 100, 100).
+fn over_the_screen<F: bevel_core::kit::Form>(w: &mut F) {
+    let size = w.size();
+    if let Some(g) = w.frame_glass_mut().filter(|g| !g.basic) {
+        (g.glass, g.at, g.screen) = (hd_glass(100, 100, size.0, size.1), (100, 100), (1920, 1080));
+    }
+}
+
 /// A window in Windows 7's or Vista's frame (`glass`, the frame's glass) as the kit's host draws it at
 /// `scale`: the letters at the final size (`kit_letters`, since 2026-12-16) and above size 1 its round
 /// corners from the frame's master with their own see-through edge (`kit_corners`, since 2026-12-17),
@@ -4292,6 +4332,7 @@ fn host_picture(glass: Option<bevel_core::aero_controls::Glass>, size: (i32, i32
 fn seven_form_scene<F: bevel_core::kit::Form>(mut w: F, quarters: i32) -> Framebuffer {
     let f = Fonts { regular: bevel_core::text::tahoma_cleartype(false), bold: bevel_core::text::tahoma_cleartype(true) };
     w.layout(&f);
+    over_the_screen(&mut w);
     bevel_core::aero_controls::set_upscaled(true);
     let glass = w.frame_glass().cloned();
     host_picture(glass, w.size(), Scale::from_quarters(quarters), |one| w.paint(one, &bevel_core::theme::WIN7_DIALOGS, &f))
@@ -4392,6 +4433,7 @@ fn framed_scene(which: &str, quarters: i32, basic: bool, vista: bool) -> Framebu
     let glass = || Some(Glass { glass: Framebuffer::new(1, 1, rgb(0x6F8DB4)), at: (100, 100), screen: (1920, 1080), basic: basic || vista, active: true, vista });
     fn drawn<F: Form>(mut w: SevenFramed<F>, quarters: i32, f: &Fonts, theme: &Theme) -> Framebuffer {
         w.layout(f);
+        over_the_screen(&mut w);
         bevel_core::aero_controls::set_upscaled(true);
         bevel_core::aero_controls::set_vista_upscaled(true);
         // (the host dresses a window of Vista's theme: `kit/paint.rs`)
@@ -4463,6 +4505,11 @@ fn framed_scene(which: &str, quarters: i32, basic: bool, vista: bool) -> Framebu
             window.key(Key::Down, Mods::default());
             drawn(SevenFramed::new(window, glass()), quarters, &f, theme)
         }
+        "message" => {
+            let text = "Could not save the icon settings. The previous file was kept.";
+            let w = bevel_core::disk_box::DiskBox::message(Era::Win2000, "Bevel95", text, 1920, f.regular);
+            drawn(SevenFramed::new(w, glass()), quarters, &f, theme)
+        }
         "size-question" => {
             let w = bevel_core::delete_confirm::ConfirmWindow::new(Era::Win2000, bevel_core::delete_confirm::Question::KeepSize, false);
             drawn(SevenFramed::new(w, glass()), quarters, &f, theme)
@@ -4522,6 +4569,7 @@ fn shut_down_scene(quarters: i32, basic: bool, vista: bool, open: bool, hibernat
     if open {
         w.press(Some(Part::List), 0, 0);
     }
+    over_the_screen(&mut w);
     bevel_core::aero_controls::set_upscaled(true);
     bevel_core::aero_controls::set_vista_upscaled(true);
     let theme = if vista { &bevel_core::theme::VISTA_DIALOGS } else { &bevel_core::theme::WIN7_DIALOGS };
@@ -4562,6 +4610,7 @@ fn sheet_scene_with(quarters: i32, sheet: properties::Sheet, page: usize, basic:
     w.seven = Some(glass(Framebuffer::new(1, 1, 0)));
     let (width, height) = w.size();
     w.seven = Some(glass(Framebuffer::new(width, height, rgb(0x6F8DB4))));
+    over_the_screen(&mut w);
     bevel_core::aero_controls::set_upscaled(true);
     bevel_core::aero_controls::set_vista_upscaled(true);
     let theme = if vista { &bevel_core::theme::VISTA_DIALOGS } else { &bevel_core::theme::WIN7_DIALOGS };

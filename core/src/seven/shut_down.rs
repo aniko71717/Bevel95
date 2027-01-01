@@ -281,6 +281,9 @@ impl Form for ShutDownWindow {
     fn frame_glass(&self) -> Option<&aero_controls::Glass> {
         Some(&self.glass)
     }
+    fn frame_glass_mut(&mut self) -> Option<&mut aero_controls::Glass> {
+        Some(&mut self.glass)
+    }
     fn rect(&self, part: Part) -> Option<Rect> {
         match part {
             Part::List => Some(self.l.list),

@@ -339,6 +339,9 @@ impl Form for VistaTaskbarWindow {
     fn frame_glass(&self) -> Option<&Glass> {
         Some(&self.glass)
     }
+    fn frame_glass_mut(&mut self) -> Option<&mut Glass> {
+        Some(&mut self.glass)
+    }
     fn title_rows(&self) -> std::ops::Range<i32> {
         0..self.glass.top()
     }

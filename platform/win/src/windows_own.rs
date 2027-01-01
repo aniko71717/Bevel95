@@ -194,6 +194,27 @@ mod tests {
         assert!(confirm.contains("SevenFramed::new(bevel_core::disk_box::DiskBox::message"));
     }
 
+    /// 2027-01-01 (the person: "they should all be glass"): every window the table dresses in Windows 7's
+    /// look is opened by the kit's host (or is a flyout with glass of its own), the host tells the bar's one
+    /// keeper of every window in that frame, and no window's own code stands in for it or leaves it out.
+    #[test]
+    fn every_dressed_window_has_its_glass_read_for_it() {
+        let bar = source("src/bar.rs");
+        let kept = bar.find("kit::keep_glass(crate::frame_glass::KEEPER)").expect("the keeper");
+        assert!(kept < bar.find("kit::register::<").unwrap(), "before any window can open");
+        let folders = source("../../programs/folders/src/main.rs");
+        assert!(folders.contains("kit::keep_glass(seven_window::KEEPER)"), "the folder program's questions and messages");
+        for (window, file, _) in DRESSED {
+            let code = source(file);
+            let code = code.split("#[cfg(test)]").next().unwrap();
+            let opened = ["kit::open", "confirm::", "seven_volume::open"].iter().any(|how| code.contains(how));
+            assert!(opened, "{window:?}: {file} opens it some other way");
+            for own in ["GLASS_TIMER", "GLASS_PACE", "fn glass_timer", "glass::read"] {
+                assert!(!code.contains(own), "{window:?}: {file} has glass of its own ({own})");
+            }
+        }
+    }
+
     /// Every command of the bar's menus and Quick Search (`BarCommand`, by its code): the window it
     /// opens (read in `run_command`) is answered for by the table under 7 and Vista; a command that
     /// opens none (a switch, a web page, Windows' own Explorer under 7 and Vista) opens none.

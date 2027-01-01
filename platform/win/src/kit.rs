@@ -42,7 +42,8 @@ fn seven_dialog_look(look: Look) -> Look {
 
 /// Under the 7 style (2026-12-16, the person's decision): the glass of Windows 7's frame round one of
 /// Bevel95's classic kit windows (`bevel_core::seven::framed::SevenFramed`), Aero's or Basic's as the
-/// bar has it, one colour (the screen behind is never read for it, as Connect to a Network); under
+/// bar has it: one colour, in whose place the host lays the screen behind the window as it opens
+/// (`frame_glass`, since 2027-01-01: the decision of 2026-12-16 left it one colour); under
 /// the Vista style (2026-12-16, the person's rule that a look never shows another Windows' dress)
 /// Vista Basic's frame (`Glass::vista`; its corners show the 7 style's default colour, as behind any
 /// window: one colour, never read from the screen); `None` under every other style (the window as it

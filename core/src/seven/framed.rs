@@ -21,7 +21,8 @@ use crate::window::{self, TitleButton};
 
 pub struct SevenFramed<F> {
     pub inner: F,
-    /// Under the 7 style: the frame's glass (one colour, spread to the window's size).
+    /// Under the 7 style: the frame's glass (one colour, spread to the window's size, until the host
+    /// lays the screen behind the window there: `Form::frame_glass_mut`).
     pub seven: Option<Glass>,
     close_held: bool,
     vista_sheet_icon: bool,
@@ -150,6 +151,9 @@ impl<F: Form> Form for SevenFramed<F> {
     }
     fn frame_glass(&self) -> Option<&Glass> {
         self.seven.as_ref().or_else(|| self.inner.frame_glass())
+    }
+    fn frame_glass_mut(&mut self) -> Option<&mut Glass> {
+        self.seven.as_mut().or_else(|| self.inner.frame_glass_mut())
     }
     fn drop_rect(&self) -> Option<Rect> {
         let (dx, dy) = self.shift();

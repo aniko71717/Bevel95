@@ -116,8 +116,9 @@ pub trait Hosted: Sized + 'static {
         false
     }
     /// Whether timer `id` brings nothing but a new glass for the window's frame (the screen behind it
-    /// read again: `frame_glass`'s read, the folder window's). While a layered window moves, such a
-    /// change remakes only the frame's glass (`kit_corners::Band`), never the whole picture.
+    /// read again: the folder window's, which reads its own; every other window's is the host's
+    /// `GLASS_TIMER`). While a layered window moves, such a change remakes only the frame's glass
+    /// (`kit_corners::Band`), never the whole picture.
     fn glass_timer(_id: usize) -> bool {
         false
     }
@@ -153,6 +154,94 @@ pub trait Hosted: Sized + 'static {
     /// needs something read for it (Display Properties' monitor) asks for it here. Called with
     /// the window borrowed: it must not open, close or update windows.
     fn input_changed(&mut self) {}
+}
+
+/// The timers of a window's glass read for it (`GlassKeeper`): posted, never set: a new glass is
+/// there, or the window is to ask for one; set, one at a time: the next read of a long run of changes.
+pub const GLASS_TIMER: usize = 0xB952;
+pub const GLASS_PACE: usize = 0xB953;
+
+/// Who reads the screen behind this thread's windows in Windows 7's frame and lays it in their glass
+/// (`Form::frame_glass_mut`): the program's own reader, one for all of them, called by the host for
+/// EVERY such window (2026-12-31 and before, each window had to ask for itself; four did, and the
+/// rest had one flat colour). Not called for a form without that glass.
+#[derive(Clone, Copy)]
+pub struct GlassKeeper {
+    /// The window was made, moved (and came to rest), sized or took another look: its glass has the
+    /// window's size and the look's kind when this returns, and is read anew. True: it changed here.
+    pub placed: fn(&GlassWindow, &mut bevel_core::aero_controls::Glass) -> bool,
+    /// The window moves. Only queue a read.
+    pub moving: fn(&GlassWindow),
+    /// `GLASS_TIMER` or `GLASS_PACE` of a window: true if its glass is a new one now.
+    pub timer: fn(HWND, usize, &mut bevel_core::aero_controls::Glass) -> bool,
+    /// The window goes (any window: most have no glass).
+    pub closing: fn(HWND),
+}
+
+/// A window whose glass is read (`GlassKeeper`).
+#[derive(Clone, Copy, Debug)]
+pub struct GlassWindow {
+    pub hwnd: HWND,
+    /// Where the window in its frame lies inside `hwnd`, in screen pixels: all of it, but while an open
+    /// list reaches past the frame (Run's), which makes `hwnd` larger than the window the person sees.
+    pub frame: bevel_core::fb::Rect,
+    /// The form's size in 1x pixels: its glass has exactly that.
+    pub size: (i32, i32),
+    pub scale: Scale,
+    /// It holds a secret (`Hosted::holds_secret`): no other window's glass may show it.
+    pub secret: bool,
+}
+
+thread_local! {
+    static KEEPER: Cell<Option<GlassKeeper>> = const { Cell::new(None) };
+}
+
+/// From now on `keeper` reads the glass of every window of this thread that has one to fill.
+pub fn keep_glass(keeper: GlassKeeper) {
+    KEEPER.set(Some(keeper));
+}
+
+/// What the keeper is told of the window of kind `H` (None: no glass to fill).
+fn glass_window<H: Hosted>(host: &mut Host<H>) -> Option<GlassWindow> {
+    host.hosted.form_mut().frame_glass_mut()?;
+    let (s, (ox, oy)) = (host.look.scale, host.origin);
+    let (w, h) = host.hosted.form().size();
+    let frame = bevel_core::fb::Rect::new(s.at(ox), s.at(oy), s.len(w), s.len(h));
+    Some(GlassWindow { hwnd: host.hwnd, frame, size: (w, h), scale: s, secret: H::holds_secret() })
+}
+
+/// The window of kind `H` stands somewhere anew: its glass is made to fit and read (`GlassKeeper::placed`).
+fn place_glass<H: Hosted>(hwnd: HWND) {
+    let Some(keeper) = KEEPER.get() else { return };
+    let Some((changed, shaped)) = lift::<H, _>(|host| {
+        let window = glass_window(host)?;
+        let glass = host.hosted.form_mut().frame_glass_mut()?;
+        let basic = glass.basic;
+        let changed = (keeper.placed)(&window, glass);
+        Some((changed, glass.basic != basic))
+    })
+    .flatten() else {
+        return;
+    };
+    if shaped {
+        // (Aero ticked or not while the window is open: each frame has its own round corners)
+        shape::<H>(hwnd);
+    }
+    if changed {
+        invalidate(hwnd, None);
+    }
+}
+
+fn place_glass_of_all<H: Hosted>() {
+    for hwnd in windows::<H>() {
+        scope::<H, _>(hwnd, || place_glass::<H>(hwnd));
+    }
+}
+
+/// Aero, its colour or its transparency changed: the glass of every open window of this thread is made anew.
+pub fn glass_changed() {
+    let all: Vec<fn()> = KINDS.with(|k| k.borrow().iter().map(|kind| kind.place_glass).collect());
+    all.into_iter().for_each(|place| place());
 }
 
 /// What a window paints with.
@@ -697,20 +786,25 @@ impl<H: Hosted> Host<H> {
                 };
             }
             WM_TIMER => {
-                let changed = self.hosted.timer(wparam);
+                let kept = KEEPER.get().filter(|_| matches!(wparam, GLASS_TIMER | GLASS_PACE));
+                let changed = match (kept, self.hosted.form_mut().frame_glass_mut()) {
+                    (Some(keeper), Some(glass)) => (keeper.timer)(self.hwnd, wparam, glass),
+                    _ => self.hosted.timer(wparam),
+                };
                 if !changed {
                     return (Some(0), Vec::new());
                 }
+                let glass = wparam == GLASS_TIMER || H::glass_timer(wparam);
                 // A new glass alone while a layered window moves: only its frame's glass, never the
                 // whole picture (the window must follow the pointer, 2026-12-20).
-                if glass_alone(H::glass_timer(wparam), is_layered(self.hwnd), is_moving(self.hwnd)) {
+                if glass_alone(glass, is_layered(self.hwnd), is_moving(self.hwnd)) {
                     return (Some(0), vec![Later::Glass]);
                 }
                 // Any other timer's change (a default button's pulse, a control's fade) while a layered
                 // window moves is held: nothing is painted until the move ends, when the window is
                 // painted whole once (`SETTLE`) with whatever the timers changed meanwhile (2026-12-20:
                 // Bevel95 Settings' pulse painted the whole window at every step of a move).
-                if animation_held(H::glass_timer(wparam), is_layered(self.hwnd), is_moving(self.hwnd)) {
+                if animation_held(glass, is_layered(self.hwnd), is_moving(self.hwnd)) {
                     self.hosted.form_mut().take_dirty();
                     with_move(self.hwnd, |m| m.stale = true);
                     return (Some(0), Vec::new());
@@ -1037,6 +1131,7 @@ fn reshape<H: Hosted>(hwnd: HWND) {
         let (x, y) = (r.left + s.at(-old.x) - s.at(-new.x), r.top + s.at(-old.y) - s.at(-new.y));
         SetWindowPos(hwnd, null_mut(), x, y, s.len(new.w), s.len(new.h), SWP_NOZORDER | SWP_NOACTIVATE | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOREDRAW);
     }
+    place_glass::<H>(hwnd);
     shape::<H>(hwnd);
 }
 
@@ -1268,6 +1363,7 @@ fn move_message<H: Hosted>(hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
         } else if !with_move(hwnd, |m| m.in_loop) {
             end_move(hwnd);
             H::placement_changed(hwnd);
+            place_glass::<H>(hwnd);
         }
         return true;
     }
@@ -2280,6 +2376,8 @@ pub fn open_another<H: Hosted>(
     if dy > 0 {
         note_taller(hwnd, scale.len(dy));
     }
+    // (the glass first: what `created` takes a picture of has its frame's glass at the window's size)
+    place_glass::<H>(hwnd);
     if dy > 0 || !hosted_cuts::<H>().is_empty() {
         shape::<H>(hwnd);
     }
@@ -2315,6 +2413,9 @@ pub fn close<H: Hosted>() {
     let mut host = host.as_mut().and_then(|h| h.downcast_mut::<Host<H>>());
     if let Some(host) = host.as_mut() {
         host.hosted.closing(slot.hwnd);
+    }
+    if let Some(keeper) = KEEPER.get() {
+        (keeper.closing)(slot.hwnd);
     }
     let (owner, icons) = host.as_ref().map_or((null_mut(), [null_mut(); 2]), |h| (h.modal_owner, h.icons));
     stop_caret(slot.hwnd);
@@ -2373,6 +2474,7 @@ pub fn retheme_with<H: Hosted>(look: Look, place: impl FnOnce(i32, i32, RECT) ->
     lift::<H, ()>(|host| host.hosted.form_mut().set_screen(scale.old(x), scale.old(y) + dy));
     move_window(hwnd, x, y, w, h);
     reshape::<H>(hwnd);
+    place_glass::<H>(hwnd);
     shape::<H>(hwnd);
 }
 
@@ -2392,6 +2494,7 @@ pub fn resize<H: Hosted>() {
     let now = window_rect(hwnd);
     move_window(hwnd, now.left + ox, now.top + oy, w, h);
     reshape::<H>(hwnd);
+    place_glass::<H>(hwnd);
 }
 
 /// Uses Windows' saved placement so restoring a maximized program returns it to its last
@@ -2826,6 +2929,8 @@ fn field_menu<H: Hosted>(hwnd: HWND, keyboard: bool) {
 struct KnownKind {
     id: TypeId,
     message: fn(HWND, u32, WPARAM, LPARAM) -> Option<LRESULT>,
+    /// `glass_changed`, for every window of the kind.
+    place_glass: fn(),
     look_changed: fn(),
     /// After a change of look: what follows every other message (ollow_all).
     follow: fn(),
@@ -2861,7 +2966,8 @@ pub fn register<H: Hosted>() {
     KINDS.with(|k| {
         let mut k = k.borrow_mut();
         if !k.iter().any(|kind| kind.id == id) {
-            k.push(KnownKind { id, message: message::<H>, look_changed: H::look_changed, follow: follow_all::<H>, last_look: Cell::new(0) });
+            let (look_changed, place_glass) = (H::look_changed, place_glass_of_all::<H>);
+            k.push(KnownKind { id, message: message::<H>, place_glass, look_changed, follow: follow_all::<H>, last_look: Cell::new(0) });
         }
     });
 }
@@ -2917,12 +3023,18 @@ fn message<H: Hosted>(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> O
     tell_after_message();
     if msg == WM_MOVE || (msg == WM_SIZE && wparam as u32 == SIZE_MAXIMIZED) {
         H::moving(hwnd);
+        if let Some(keeper) = KEEPER.get()
+            && let Some(window) = lift::<H, _>(glass_window).flatten()
+        {
+            (keeper.moving)(&window);
+        }
     }
     if matches!(msg, WM_EXITSIZEMOVE | WM_DISPLAYCHANGE)
         || (msg == WM_SETTINGCHANGE && wparam as u32 == SPI_SETWORKAREA)
         || (msg == WM_SIZE && wparam as u32 == SIZE_RESTORED)
     {
         H::placement_changed(hwnd);
+        place_glass::<H>(hwnd);
     }
     answer
 }
@@ -3019,6 +3131,10 @@ pub unsafe extern "system" fn kit_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
     }
     if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_NCDESTROY {
         forget_layered(hwnd);
+        // (destroyed with its owner, not by `close`: nothing reads behind it any more)
+        if let Some(keeper) = KEEPER.get() {
+            (keeper.closing)(hwnd);
+        }
     }
     // The person's environment changed: taken in for what this program starts from now on, as
     // Explorer takes it in (GitHub issue 82). Handled on as before.
@@ -3208,7 +3324,7 @@ mod look_tests {
         let kinds = [(TypeId::of::<Folders>(), folders_followed as fn()), (TypeId::of::<Other>(), other_followed as fn())];
         KINDS.with(|k| {
             for (id, look_changed) in kinds {
-                k.borrow_mut().push(KnownKind { id, message: no_message, look_changed, follow: nothing, last_look: Cell::new(0) });
+                k.borrow_mut().push(KnownKind { id, message: no_message, place_glass: nothing, look_changed, follow: nothing, last_look: Cell::new(0) });
             }
         });
         let windows: Vec<HWND> = (0..11).map(|n| (0x7000_0000usize + n * 16) as HWND).collect();
